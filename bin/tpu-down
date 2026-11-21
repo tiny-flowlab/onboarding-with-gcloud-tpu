@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# TPU VM의 ~/out 을 버킷 results/<이름>/ 에 올린 뒤 TPU를 삭제한다. 삭제해야 과금이 멈춘다.
+# 사용: tpu-down <이름> [--no-sync]
+set -euo pipefail
+source "$(dirname "$0")/../config/env.sh"
+
+name=${1:?사용: tpu-down <이름> [--no-sync]}
+state=$(gc compute tpus queued-resources describe "$name" --zone "$ZONE" --format='value(state.state)' 2>/dev/null || true)
+
+if [ "$state" = ACTIVE ] && [ "${2:-}" != --no-sync ]; then
+  echo "~/out -> $BUCKET/results/$name/"
+  gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0 --command \
+    "[ -d ~/out ] && gcloud storage rsync -r ~/out $BUCKET/results/$name || echo '~/out 없음, 건너뜀'"
+  # vLLM 컴파일 캐시도 버킷에 더해 둔다(다음 실행의 서버 준비 단축). 실패해도 삭제는 진행한다.
+  "$(dirname "$0")/vllm-cache" push "$name" || echo "경고: 컴파일 캐시 올리기 실패" >&2
+fi
+
+gc compute tpus queued-resources delete "$name" --zone "$ZONE" --force --quiet
+echo "삭제 완료. 남은 과금·대기 자원 확인:"
+"$(dirname "$0")/check-clean" || true

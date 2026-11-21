@@ -1,0 +1,15 @@
+# 로컬 전용 환경변수 (프로젝트 ID, 버킷, 계정별 경로)
+.env
+
+# 실행 로그 및 대용량 원본 결과물
+logs/
+runs/*/raw/
+
+# 에이전트 로컬 런타임 상태 마커
+.agents/.state/
+
+# Python 가상환경 및 캐시
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/

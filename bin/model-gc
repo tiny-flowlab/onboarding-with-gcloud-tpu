@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# 버킷 models/ 의 모델별 용량·마지막 사용일·월 보관 비용을 보여 주고, 오래 안 쓴 모델을 표시한다.
+# 사용: model-gc                    목록(기본 30일 기준, DAYS=60 model-gc 처럼 바꿀 수 있음)
+#       model-gc --notify           오래 안 쓴 모델이 있으면 NOTIFY_CMD로 알림(삭제 안 함)
+#       model-gc --delete <ID>...   지정한 모델만 삭제. 버킷 soft delete가 꺼져 있으면 되돌릴 수 없다.
+set -euo pipefail
+source "$(dirname "$0")/../config/env.sh"
+DAYS=${DAYS:-30}
+GB_MONTH_USD=0.02   # Standard 스토리지 근사 단가(GB·월)
+
+if [ "${1:-}" = --delete ]; then
+  shift; [ $# -gt 0 ] || { echo "삭제할 모델 ID를 지정하세요 (예: Qwen/Qwen3-0.6B)" >&2; exit 1; }
+  for id in "$@"; do
+    gc storage ls "$BUCKET/models/$id/config.json" >/dev/null 2>&1 || gc storage ls "$BUCKET/models/$id/" >/dev/null 2>&1 \
+      || { echo "버킷에 없음: $id" >&2; continue; }
+    echo "삭제: $BUCKET/models/$id ($(gc storage du -s "$BUCKET/models/$id" | awk '{printf "%.1fGB", $1/1e9}'))"
+    gc storage rm -r "$BUCKET/models/$id"
+  done
+  exit 0
+fi
+
+now=$(date +%s); stale=(); total=0
+printf '%-40s %8s %12s %6s %8s\n' MODEL GB LAST_USED DAYS USD/월
+for org in $(gc storage ls "$BUCKET/models/" 2>/dev/null | sed "s|$BUCKET/models/||; s|/$||"); do
+  for id in $(gc storage ls "$BUCKET/models/$org/" 2>/dev/null | sed "s|$BUCKET/models/||; s|/$||"); do
+    bytes=$(gc storage du -s "$BUCKET/models/$id" | awk '{print $1}')
+    last=$(gc storage cat "$BUCKET/models/$id/.last-used" 2>/dev/null | awk '{print $1}' || true)
+    [ -n "$last" ] || last=$(gc storage ls -l -r "$BUCKET/models/$id/**" | awk '$2 ~ /^20/ {print substr($2,1,10)}' | sort | tail -1)
+    age=$(( (now - $(date -d "$last" +%s)) / 86400 ))
+    gb=$(awk -v b="$bytes" 'BEGIN{printf "%.1f", b/1e9}'); total=$(( total + bytes ))
+    usd=$(awk -v b="$bytes" -v p=$GB_MONTH_USD 'BEGIN{printf "%.2f", b/1e9*p}')
+    mark=""; [ "$age" -ge "$DAYS" ] && { mark=" ← ${DAYS}일 넘게 안 씀"; stale+=("$id(${gb}GB, ${age}일)"); }
+    printf '%-40s %8s %12s %6s %8s%s\n' "$id" "$gb" "$last" "$age" "$usd" "$mark"
+  done
+done
+awk -v b="$total" -v p=$GB_MONTH_USD 'BEGIN{printf "합계 %.1fGB, 월 약 $%.2f\n", b/1e9, b/1e9*p}'
+
+if [ "${1:-}" = --notify ] && [ ${#stale[@]} -gt 0 ]; then
+  msg="버킷 모델 정리 후보(${DAYS}일 넘게 안 씀): ${stale[*]}. 확인 후 bin/model-gc --delete <ID>"
+  echo "$(date '+%F %T') $msg"
+  if [ -n "${NOTIFY_CMD:-}" ] && [ -x "$NOTIFY_CMD" ]; then
+    "$NOTIFY_CMD" --agent model-gc --status failure --message "$msg" --workdir "$(dirname "$0")/.."
+  fi
+fi

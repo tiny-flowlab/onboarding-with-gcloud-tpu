@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# 같은 TPU를 여러 zone × 일반·Spot으로 동시에 요청하고, 먼저 ACTIVE 된 1건만 남긴 뒤 나머지는 삭제하고 초기 설치까지 한다.
+# 이름은 <접두어>-o<zone끝글자>(일반), <접두어>-s<zone끝글자>(Spot). 예: q8-ob = us-east5-b 일반.
+# 사용: tpu-race <접두어> [TPU타입=v6e-1] [--zones us-east5-a,us-east5-b] [--spot-only|--ondemand-only] [--vllm|--maxdiffusion|--torchax|--diffusers]
+# 끝에 "WIN=<이름> ZONE=<zone>" 줄과 "exit <코드>" 줄을 남긴다.
+set -uo pipefail
+source "$(dirname "$0")/../config/env.sh"
+
+prefix=${1:?사용: tpu-race <접두어> [TPU타입] [--zones a,b] [--spot-only|--ondemand-only] [--vllm|--maxdiffusion|--torchax|--diffusers]}; shift
+accel=$ACCEL; zones="${RACE_ZONES:-${REGION}-a,${REGION}-b}"; kinds="o s"; extras=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --zones) zones=$2; shift ;;
+    --any) kinds="o s" ;;
+    --spot-only) kinds="s" ;;
+    --ondemand-only) kinds="o" ;;
+    --vllm) extras=(vllm) ;;
+    --maxdiffusion) extras=(maxdiffusion) ;;
+    --torchax) extras=(torchax) ;;
+    --diffusers) extras=(diffusers) ;;
+    *) accel=$1 ;;
+  esac
+  shift
+done
+runtime=$(runtime_for "$accel") || { echo "exit 1"; exit 1; }
+
+wait_limit_min=${WAIT_TIMEOUT_MIN:-60}
+declare -A Z=()
+for z in ${zones//,/ }; do for k in $kinds; do Z[$prefix-$k${z: -1}]=$z; done; done
+for n in "${!Z[@]}"; do
+  spot=(); [[ $n == "$prefix"-s* ]] && spot=(--spot)
+  gc compute tpus queued-resources create "$n" --node-id "$n" --zone "${Z[$n]}" \
+    --accelerator-type "$accel" --runtime-version "$runtime" --scopes https://www.googleapis.com/auth/cloud-platform \
+    --valid-until-duration "${wait_limit_min}m" "${spot[@]}" --async && echo "요청: $n ${Z[$n]} $accel ${spot[*]}"
+done
+
+win=""
+wait_start=$(date +%s)
+while [ -z "$win" ]; do
+  sleep 30
+  line="$(date +%T)"; alive=0
+  for n in "${!Z[@]}"; do
+    s=$(gc compute tpus queued-resources describe "$n" --zone "${Z[$n]}" --format='value(state.state)' 2>/dev/null)
+    line+=" $n=${s:-NONE}"
+    case $s in ACTIVE) [ -z "$win" ] && win=$n ;; WAITING_FOR_RESOURCES|PROVISIONING|ACCEPTED|CREATING) alive=1 ;; esac
+  done
+  echo "$line"
+  [ -z "$win" ] && [ $alive = 0 ] && { echo "모든 요청 실패. 남은 요청은 bin/tpu-status로 확인 후 정리"; echo "exit 1"; exit 1; }
+  if [ -z "$win" ] && (( $(date +%s) - wait_start >= wait_limit_min * 60 )); then
+    echo "대기 시간 ${wait_limit_min}분 초과. 모든 요청을 취소·정리합니다."
+    for n in "${!Z[@]}"; do
+      gc compute tpus queued-resources delete "$n" --zone "${Z[$n]}" --force --quiet >/dev/null 2>&1 || true
+    done
+    echo "exit 1"; exit 1
+  fi
+done
+
+echo "승자: $win (${Z[$win]}). 나머지 경쟁 요청 동기 삭제"
+for n in "${!Z[@]}"; do
+  [ "$n" = "$win" ] && continue
+  gc compute tpus queued-resources delete "$n" --zone "${Z[$n]}" --force --quiet >/dev/null 2>&1 \
+    && echo "삭제 완료: $n" \
+    || echo "경고: $n 삭제 확인 필요(이미 거절되었거나 프로비저닝 중일 수 있음 -> bin/tpu-status 확인)"
+done
+echo "WIN=$win ZONE=${Z[$win]}"
+
+ZONE=${Z[$win]} "$(dirname "$0")/tpu-setup" "$win" "${extras[@]}"; rc=$?
+ZONE=${Z[$win]} "$(dirname "$0")/tpu-ssh" "$win" "df -h ~ | tail -1; free -g | sed -n 2p; source ~/venv/bin/activate; python -c 'import torch,transformers;print(\"torch\",torch.__version__,\"transformers\",transformers.__version__)'; python -c 'import vllm;print(\"vllm\",vllm.__version__)' 2>/dev/null || echo 'vllm 없음'; [ -x ~/venv-md/bin/python ] && ~/venv-md/bin/python -c 'import jax,flax,transformers;print(\"jax\",jax.__version__,\"flax\",flax.__version__,\"transformers\",transformers.__version__)'"
+"$(dirname "$0")/tpu-status"
+echo "exit $rc"

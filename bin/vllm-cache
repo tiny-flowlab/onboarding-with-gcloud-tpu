@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# vLLM 컴파일 캐시(VM의 ~/.cache/vllm)를 버킷에 보관하고 다시 쓴다. 서버 준비 시간의 대부분이 컴파일이다(2026-11-02 측정).
+# 캐시는 TPU 타입·vllm-torchtpu 버전별로 나눈다: $BUCKET/cache/vllm/<TPU타입>-vllm<버전>/
+#   (그 안의 해시 폴더가 모델·서빙 인자별로 다시 나뉘므로, 같은 모델·같은 인자로 띄울 때만 다시 쓰인다)
+# 사용: vllm-cache pull <TPU이름>   서버 시작 전에. 버킷에 없으면 아무것도 안 한다. tpu-setup ... vllm이 자동 실행
+#       vllm-cache push <TPU이름>   측정 후. 기존 버킷 내용은 지우지 않고 더한다. tpu-down이 자동 실행
+#       vllm-cache ls               버킷에 보관된 캐시와 용량
+# 단일 호스트(v6e-1·4·8) 기준. 여러 호스트 TPU는 worker 0의 캐시만 올린다.
+set -euo pipefail
+source "$(dirname "$0")/../config/env.sh"
+
+cmd=${1:?사용: vllm-cache pull|push <TPU이름> | ls}
+if [ "$cmd" = ls ]; then
+  gc storage du -s "$BUCKET/cache/vllm/*" 2>/dev/null || echo "보관된 캐시 없음"
+  exit 0
+fi
+name=${2:?TPU 이름}
+
+accel=$(gc compute tpus tpu-vm describe "$name" --zone "$ZONE" --format='value(acceleratorType)')
+# vllm을 import하지 않고 버전만 읽는다(측정 중 TPU 런타임을 건드리지 않게).
+ver=$(gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0 --command \
+  "~/venv/bin/python -c 'import importlib.metadata as m; print(m.version(\"vllm-torchtpu\"))'" 2>/dev/null | tail -1)
+[ -n "$ver" ] || { echo "vllm-torchtpu 버전을 못 읽음(설치 전?)" >&2; exit 1; }
+dst="$BUCKET/cache/vllm/${accel}-vllm${ver}"
+
+case $cmd in
+  pull)
+    if gc storage ls "$dst/" >/dev/null 2>&1; then
+      echo "캐시 받기: $dst -> 모든 worker의 ~/.cache/vllm"
+      gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=all --command \
+        "mkdir -p ~/.cache/vllm && gcloud storage rsync -r $dst ~/.cache/vllm >/dev/null 2>&1 && du -sh ~/.cache/vllm"
+    else
+      echo "버킷에 캐시 없음($dst). 이번 실행은 처음부터 컴파일한다."
+    fi ;;
+  push)
+    echo "캐시 올리기: worker 0의 ~/.cache/vllm -> $dst"
+    gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0 --command \
+      "if [ -d ~/.cache/vllm ]; then du -sh ~/.cache/vllm; gcloud storage rsync -r ~/.cache/vllm $dst >/dev/null 2>&1 && echo 완료; else echo '~/.cache/vllm 없음, 건너뜀'; fi" ;;
+  *) echo "모르는 명령: $cmd" >&2; exit 1 ;;
+esac

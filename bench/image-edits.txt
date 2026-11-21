@@ -1,0 +1,3 @@
+product-beach	samples/generated_004_b0.png	Place this product on a sandy beach at sunset with gentle waves in the background, keep the product itself unchanged
+photo-daytime	samples/generated_001_b1.png	Change the scene to a bright sunny afternoon with dry pavement, keep the person and the bicycle the same
+illust-watercolor	samples/generated_002_b0.png	Repaint this character in a soft watercolor painting style on textured paper

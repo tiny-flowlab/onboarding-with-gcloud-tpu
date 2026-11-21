@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# 모든 zone의 TPU 요청(queued resource)과 TPU VM을 보여준다. 여기 VM이 보이면 과금 중이다.
+set -euo pipefail
+source "$(dirname "$0")/../config/env.sh"
+
+echo "== 요청 (WAITING_FOR_RESOURCES는 대기 중, ACTIVE는 TPU가 켜진 상태)"
+gc compute tpus queued-resources list --zone=- \
+  --format='table(name.basename():label=NAME, name.segment(3):label=ZONE, tpu.nodeSpec[0].node.acceleratorType:label=TYPE, format('{0}',spot).sub('None','-').sub('[{}]+','spot'):label=SPOT, state.state:label=STATE)'
+echo
+echo "== TPU VM (과금 대상)"
+gc compute tpus tpu-vm list --zone=- \
+  --format='table(name.basename():label=NAME, name.segment(3):label=ZONE, acceleratorType:label=TYPE, state:label=STATE, createTime.date(tz=Asia/Seoul):label=CREATED_KST)'

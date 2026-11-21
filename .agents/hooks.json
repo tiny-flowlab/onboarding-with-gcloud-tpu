@@ -1,0 +1,34 @@
+{
+  "tpu-session-context": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./hooks/session-start.sh",
+        "timeout": 5
+      }
+    ]
+  },
+  "tpu-cost-and-safety-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/pre-command-guard.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "tpu-cleanup-reminder": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./hooks/stop-check.sh",
+        "timeout": 5
+      }
+    ]
+  }
+}

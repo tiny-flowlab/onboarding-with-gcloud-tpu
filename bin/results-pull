@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# 버킷 results/<TPU이름>/ 의 작은 결과 파일만 로컬 runs/<실행이름>/raw/ 로 받는다.
+# 서버 로그(serve.log, run-*.log)와 1MB 넘는 파일은 받지 않는다(버킷에만 보관, 로컬 디스크 10GB 규칙).
+# 사용: results-pull <TPU이름> <실행이름>   예: results-pull q8-ob 2026-11-02-v6e4-qwen38-gemma4
+set -euo pipefail
+source "$(dirname "$0")/../config/env.sh"
+
+name=${1:?사용: results-pull <TPU이름> <실행이름>}
+run=${2:?실행이름 (예: 2026-11-02-v6e4-qwen38-gemma4)}
+dst="$(dirname "$0")/../runs/$run/raw"
+mkdir -p "$dst"
+
+gc storage ls -l -r "$BUCKET/results/$name/**" | awk -v src="$BUCKET/results/$name/" '
+  $1 ~ /^[0-9]+$/ && $3 ~ /^gs:/ && $1 <= 1048576 && $3 !~ /(serve|run-[^\/]*)\.log$/ { sub(src, "", $3); print $3 }' |
+while read -r f; do
+  mkdir -p "$dst/$(dirname "$f")"
+  gc storage cp -q "$BUCKET/results/$name/$f" "$dst/$f"
+done
+echo "받은 위치: $dst ($(du -sh "$dst" | cut -f1))"

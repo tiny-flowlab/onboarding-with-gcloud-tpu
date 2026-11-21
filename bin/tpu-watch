@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# cron용 감시. 켜진 지 ALERT_HOURS 시간이 넘은 TPU VM이 있으면 출력 및 NOTIFY_CMD로 알린다(자동 삭제는 하지 않는다).
+set -euo pipefail
+source "$(dirname "$0")/../config/env.sh"
+
+now=$(date +%s)
+alerts=()
+while IFS=$'\t' read -r name zone type created; do
+  [ -n "$name" ] || continue
+  hours=$(( (now - $(date -d "$created" +%s)) / 3600 ))
+  if [ "$hours" -ge "$ALERT_HOURS" ]; then alerts+=("$name($type, $zone) ${hours}시간째 켜짐"); fi
+done < <(gc compute tpus tpu-vm list --zone=- \
+  --format='value[separator="\t"](name.basename(), name.segment(3), acceleratorType, createTime)')
+
+if [ ${#alerts[@]} -gt 0 ]; then
+  msg="TPU 장시간 켜짐 경고: ${alerts[*]}. 작업이 끝났으면 bin/tpu-down <이름>"
+  echo "$(date '+%F %T') $msg"
+  if [ -n "${NOTIFY_CMD:-}" ] && [ -x "$NOTIFY_CMD" ]; then
+    "$NOTIFY_CMD" --agent tpu-watch --status failure --message "$msg" --workdir "$(dirname "$0")/.."
+  fi
+fi

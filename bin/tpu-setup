@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# 켜진 TPU의 모든 worker에 bootstrap/setup.sh를 복사해 실행한다. 여러 번 실행해도 안전하다.
+# 사용: tpu-setup <이름> [vllm|maxdiffusion|torchax|diffusers]
+set -euo pipefail
+source "$(dirname "$0")/../config/env.sh"
+
+name=${1:?사용: tpu-setup <이름> [vllm|maxdiffusion|torchax|diffusers]}
+setup="$(dirname "$0")/../bootstrap/setup.sh"
+
+gc compute tpus tpu-vm scp "$setup" "$name:~/setup.sh" --zone "$ZONE" --worker=all
+gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=all --command "bash ~/setup.sh ${2:-}"
+# vLLM이면 버킷의 컴파일 캐시를 미리 받는다(서버 준비 시간 단축). 실패해도 설치는 성공으로 둔다.
+if [ "${2:-}" = vllm ]; then
+  "$(dirname "$0")/vllm-cache" pull "$name" || echo "경고: 컴파일 캐시 받기 실패(처음부터 컴파일)" >&2
+fi

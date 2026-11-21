@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# 남은 크레딧(USD, 근사) = CREDIT_USD - 예산 Pub/Sub 구독(BUDGET_SUB)이 보고한 누적 사용액 / USDKRW.
+set -euo pipefail
+source "$(dirname "$0")/../config/env.sh"
+
+state="$(dirname "$0")/../logs/credit-last.json"
+mkdir -p "$(dirname "$state")"
+
+gc pubsub subscriptions pull "$BUDGET_SUB" --auto-ack --limit 100 --format=json \
+  | python3 -I -c '
+import base64, json, os, sys
+state, hist = sys.argv[1], sys.argv[2]
+best = json.load(open(state)) if os.path.exists(state) else None
+with open(hist, "a") as h:
+    for m in (x["message"] for x in json.load(sys.stdin)):
+        data = m["data"]
+        try:
+            data = base64.b64decode(data).decode()
+        except Exception:
+            pass
+        d = json.loads(data)
+        d["publishTime"] = m["publishTime"]
+        h.write(json.dumps(d, ensure_ascii=False) + "\n")
+        if best is None or d["publishTime"] > best["publishTime"]:
+            best = d
+if best is not None:
+    json.dump(best, open(state + ".new", "w"), ensure_ascii=False)
+    os.replace(state + ".new", state)
+' "$state" "$(dirname "$state")/credit-history.jsonl"
+
+if [ ! -f "$state" ]; then
+  echo "아직 예산 보고가 도착하지 않았습니다(예산 Pub/Sub 설정 후 첫 보고까지 몇 시간이 걸릴 수 있습니다)."
+  exit 0
+fi
+
+python3 -I - "$state" "$CREDIT_USD" "$USDKRW" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+total, rate = float(sys.argv[2]), float(sys.argv[3])
+used_krw = float(d["costAmount"])
+used = used_krw / rate
+print(f"누적 사용액({d['costIntervalStart'][:10]}~): {used_krw:,.0f} {d.get('currencyCode', '')} ≈ ${used:,.2f}")
+print(f"남은 크레딧(근사): 약 ${total - used:,.2f} / ${total:,.2f} ({(total - used) / total:.1%}, 환율 {rate:,.2f})")
+print(f"최근 보고 시각: {d['publishTime']}")
+EOF

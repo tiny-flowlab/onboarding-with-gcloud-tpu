@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TorchTPU 실전 코드랩 — onboarding-with-gcloud-tpu</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/core.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/languages/bash.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/languages/python.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/languages/json.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/languages/markdown.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="menuToggle" class="icon-btn mobile-only" aria-label="목차 열기">☰</button>
+      <a href="#intro" class="brand">
+        <span class="brand-badge">TPU</span>
+        <span class="brand-title">TorchTPU 실전 코드랩</span>
+      </a>
+    </div>
+
+    <div class="topbar-center">
+      <span id="stepCounter" class="step-counter">1 / 10</span>
+      <div class="progress-track" aria-label="진행률">
+        <div id="progressBar" class="progress-fill"></div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <span id="metaTime" class="meta-pill" title="예상 소요">⏱ 10분</span>
+      <span id="metaCost" class="meta-pill cost" title="예상 GCP 비용">💰 $0</span>
+      <button id="themeToggle" class="icon-btn" aria-label="다크 모드 전환" title="다크/라이트 모드 전환">🌙</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <span class="sidebar-label">코드랩 단계</span>
+        <button id="resetProgress" class="text-btn" title="읽은 기록 초기화">초기화</button>
+      </div>
+      <nav id="stepList" class="step-list" aria-label="코드랩 목차"></nav>
+    </aside>
+
+    <div id="sidebarBackdrop" class="backdrop"></div>
+
+    <main class="main">
+      <article id="contentCard" class="codelab-card">
+        <div id="markdownBody" class="markdown-body">
+          <p class="loading">코드랩 문서를 불러오는 중입니다...</p>
+        </div>
+      </article>
+
+      <footer class="step-nav">
+        <button id="prevBtn" class="nav-btn secondary">← 이전 단계</button>
+        <div class="nav-hint">키보드 ← / → 이동 가능</div>
+        <button id="nextBtn" class="nav-btn primary">다음 단계 →</button>
+      </footer>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

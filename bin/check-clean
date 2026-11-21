@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# 모든 zone에 걸쳐 과금 또는 대기 중인 자원(Cloud TPU 요청, TPU VM, GCE VM/Flex-start, 고아 디스크, 공인 IP)이
+# 0건인지 한 번에 검증한다. 모두 0건이면 .agents/.state/tpu_touched 마커도 해제한다.
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/config/env.sh"
+
+dirty=0
+
+check_kind() {
+  local title="$1"; shift
+  local out
+  out=$("$@" 2>/dev/null || true)
+  if [ -n "$out" ]; then
+    echo "[주의: 자원 발견] $title"
+    echo "$out" | sed 's/^/  /'
+    dirty=1
+  else
+    echo "[0건 확인] $title"
+  fi
+}
+
+echo "== 과금·대기 자원 통합 점검 (프로젝트: $PROJECT) =="
+check_kind "Cloud TPU 대기열 요청 (queued-resources)" \
+  gc compute tpus queued-resources list --zone=- \
+  --format="value(name.basename(),name.segment(3),tpu.nodeSpec[0].node.acceleratorType,state.state)"
+
+check_kind "Cloud TPU VM (tpu-vm)" \
+  gc compute tpus tpu-vm list --zone=- \
+  --format="value(name.basename(),name.segment(3),acceleratorType,state)"
+
+check_kind "Compute Engine VM 인스턴스 (Flex-start 포함)" \
+  gc compute instances list \
+  --format="value(name,zone.basename(),machineType.basename(),status)"
+
+check_kind "Compute Engine 영구 디스크 (disks)" \
+  gc compute disks list \
+  --format="value(name,zone.basename(),sizeGb,status)"
+
+check_kind "예약된 외부/내부 IP 주소 (addresses)" \
+  gc compute addresses list \
+  --format="value(name,region.basename(),address,status)"
+
+echo
+if [ "$dirty" -eq 0 ]; then
+  rm -f "$ROOT_DIR/.agents/.state/tpu_touched"
+  echo "결과: CLEAN (남아 있는 TPU·VM·디스크·IP 과금 자원이 0건입니다)"
+else
+  echo "결과: ACTIVE_RESOURCES_FOUND (위 목록의 자원이 의도된 것이 아니라면 즉시 삭제하세요)"
+  exit 2
+fi

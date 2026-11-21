@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# TPU에 접속한다. 명령을 주면 모든 worker에서 실행한다.
+# 사용: tpu-ssh <이름>            worker 0에 대화형 접속
+#       tpu-ssh <이름> <명령...>  모든 worker에서 명령 실행
+set -euo pipefail
+source "$(dirname "$0")/../config/env.sh"
+
+name=${1:?사용: tpu-ssh <이름> [명령...]}; shift
+if [ $# -eq 0 ]; then
+  exec "$GCLOUD" --project "$PROJECT" compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0
+fi
+gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=all --command "$*"

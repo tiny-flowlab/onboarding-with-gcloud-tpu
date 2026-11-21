@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# 커밋 및 외부 공개 전에 개인 식별 정보, 토큰, 로컬 .env 추적 여부를 검사한다.
+# 로컬 .env가 있으면 PROJECT_ID·BUCKET·NOTIFY_CMD 값을 동적으로 읽어 하드코딩 여부를 함께 검사한다.
+# 사용: bin/check-public-ready [--strict-external]
+#   --strict-external        : 내부 작업 트래커 문구(예: Plane 연동 줄)까지 실패로 처리
+#   EXTRA_SECRET_PATTERNS=...: 쉼표 구분 추가 금지 문자열(선택)
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+STRICT_EXT=0
+[ "${1:-}" = "--strict-external" ] && STRICT_EXT=1
+
+cd "$ROOT_DIR"
+
+python3 - "$ROOT_DIR" "$STRICT_EXT" <<'PY'
+import os, re, subprocess, sys
+
+root = sys.argv[1]
+strict_ext = sys.argv[2] == "1"
+errors = []
+notes = []
+
+# 1. .env 파일이 git에 추적되고 있는지 검사
+if os.path.isdir(os.path.join(root, ".git")):
+    rc = subprocess.call(
+        ["git", "-C", root, "ls-files", "--error-unmatch", ".env"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if rc == 0:
+        errors.append(".env 파일이 Git 추적 목록에 포함되어 있습니다! 'git rm --cached .env'로 제거하세요.")
+
+# 2. 스캔 대상 파일 수집 (.git, .env, logs, runs/*/raw, .venv, .agents/.state 제외)
+skip_dirs = {".git", "logs", ".venv", "__pycache__", ".pytest_cache"}
+files = []
+for dirpath, dirnames, filenames in os.walk(root):
+    rel_dir = os.path.relpath(dirpath, root)
+    dirnames[:] = [
+        d for d in dirnames
+        if d not in skip_dirs
+        and not (rel_dir == ".agents" and d == ".state")
+        and not (rel_dir.startswith("runs" + os.sep) and d == "raw")
+    ]
+    for fn in filenames:
+        if fn == ".env":
+            continue
+        full = os.path.join(dirpath, fn)
+        rel = os.path.relpath(full, root)
+        files.append((rel, full))
+
+# 3. 공통 시크릿 패턴 (범용)
+secret_patterns = [
+    ("이메일 주소 포함", re.compile(r"[A-Za-z0-9._%+-]+@(gmail|naver|daum|kakao|google)\.com", re.I)),
+    ("Hugging Face 토큰 의심 문자열", re.compile(r"\bhf_[A-Za-z0-9]{24,}\b")),
+    ("GCP API 키 의심 문자열", re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b")),
+    ("개인키(Private Key) 블록 포함", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+]
+
+# 4. 로컬 .env에서 실제 개인 설정을 동적으로 읽어 유출 검사 패턴에 추가
+env_path = os.path.join(root, ".env")
+placeholders = {"", "your-gcp-project-id", "gs://your-private-tpu-bucket", "your-private-tpu-bucket"}
+if os.path.exists(env_path):
+    vals = {}
+    with open(env_path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            vals[k.strip()] = v.strip().strip('"').strip("'")
+    proj = vals.get("PROJECT_ID", "")
+    if proj not in placeholders and len(proj) >= 4:
+        secret_patterns.append(("로컬 .env PROJECT_ID 하드코딩", re.compile(re.escape(proj), re.I)))
+    bucket = vals.get("BUCKET", "").removeprefix("gs://").strip("/")
+    if bucket not in placeholders and len(bucket) >= 4:
+        secret_patterns.append(("로컬 .env BUCKET 하드코딩", re.compile(re.escape(bucket), re.I)))
+    notify = os.path.basename(vals.get("NOTIFY_CMD", ""))
+    if notify and len(notify) >= 4:
+        secret_patterns.append(("로컬 .env NOTIFY_CMD 하드코딩", re.compile(re.escape(notify), re.I)))
+
+# 5. 현재 로컬 사용자 홈 경로 하드코딩 검사 (일반 예시 /home/ubuntu 등은 허용)
+cur_home = os.path.expanduser("~")
+cur_user = os.path.basename(cur_home)
+if cur_home.startswith(("/home/", "/Users/")) and cur_user not in ("", "ubuntu", "user", "runner", "root"):
+    secret_patterns.append(("로컬 홈 디렉터리 경로 하드코딩", re.compile(re.escape(cur_home) + r"\b")))
+
+# 6. 추가 금지 문자열 (EXTRA_SECRET_PATTERNS="foo,bar")
+extra_raw = os.environ.get("EXTRA_SECRET_PATTERNS", "")
+for item in (x.strip() for x in extra_raw.split(",")):
+    if item and len(item) >= 3:
+        secret_patterns.append((f"추가 금지 문자열('{item}')", re.compile(re.escape(item), re.I)))
+
+tracker_re = re.compile(r"^Plane:\s*작업은\s+.+프로젝트에", re.M)
+
+for rel, full in sorted(files):
+    try:
+        text = open(full, encoding="utf-8").read()
+    except UnicodeDecodeError:
+        continue
+    for label, rx in secret_patterns:
+        m = rx.search(text)
+        if m:
+            errors.append(f"{rel}: {label} 발견 -> '{m.group(0)}'")
+    if tracker_re.search(text):
+        msg = f"{rel}: 내부 작업 트래커('Plane: ...') 줄 포함 (외부 공개 시 제거 권장)"
+        if strict_ext:
+            errors.append(msg)
+        else:
+            notes.append(msg)
+
+if notes:
+    for n in notes:
+        print(f"[참고] {n}")
+
+if errors:
+    for e in errors:
+        print(f"[실패] {e}")
+    sys.exit(1)
+
+print(f"[통과] 총 {len(files)}개 파일 스캔 완료 — 개인 프로젝트·계정·시크릿 누출 0건")
+PY
