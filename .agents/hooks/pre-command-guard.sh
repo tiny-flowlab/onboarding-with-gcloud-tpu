@@ -79,9 +79,10 @@ env_ready = (
 )
 
 # 3. 유료 자원 생성(TPU/VM vs 버킷 분리) 및 영구 삭제 패턴 정의
+gcloud_cmd_prefix = r"(?:\b(?:gcloud|gc)\b|(?<!\w)\$\{?GCLOUD\}?\b)"
 paid_script_re = re.compile(r"(^|[\s/])(?:bin/)?(?:tpu-up|tpu-race|tpu-batch)\b")
 paid_tpu_gcloud_re = re.compile(
-    r"\b(?:gcloud|gc|\$GCLOUD)\b.*\b(?:"
+    gcloud_cmd_prefix + r".*\b(?:"
     r"compute\s+tpus\s+(?:queued-resources|tpu-vm)\s+create|"
     r"compute\s+instances\s+(?:bulk\s+)?create|"
     r"compute\s+disks\s+create"
@@ -89,12 +90,12 @@ paid_tpu_gcloud_re = re.compile(
     re.DOTALL,
 )
 bucket_create_re = re.compile(
-    r"\b(?:gcloud|gc|\$GCLOUD)\b.*\bstorage\s+buckets\s+create\b",
+    gcloud_cmd_prefix + r".*\bstorage\s+buckets\s+create\b",
     re.DOTALL,
 )
 destructive_re = re.compile(
     r"(^|[\s/])(?:bin/)?model-gc\b.*--delete\b|"
-    r"\b(?:gcloud|gc|\$GCLOUD)\b.*\b(?:storage\s+rm\b.*(?:-r|--recursive)|storage\s+buckets\s+delete\b)|"
+    + gcloud_cmd_prefix + r".*\b(?:storage\s+rm\b.*(?:-r|--recursive)|storage\s+buckets\s+delete\b)|"
     r"\bgsutil\b.*\brm\b.*-[a-zA-Z]*r",
     re.DOTALL,
 )

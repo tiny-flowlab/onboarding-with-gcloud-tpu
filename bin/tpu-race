@@ -28,7 +28,7 @@ wait_limit_min=${WAIT_TIMEOUT_MIN:-60}
 REQ_NAMES=()
 REQ_ZONES=()
 IFS=',' read -r -a _zone_arr <<< "$zones"
-for idx in "${!_zone_arr[@]}"; do
+for idx in ${!_zone_arr[@]+"${!_zone_arr[@]}"}; do
   z="${_zone_arr[$idx]// /}"
   [ -n "$z" ] || continue
   suf="${z##*-}"
@@ -50,41 +50,72 @@ if [ ${#REQ_NAMES[@]} -eq 0 ]; then
   echo "exit 1"; exit 1
 fi
 
-cleanup_all_requests() {
-  for i in "${!REQ_NAMES[@]}"; do
-    gc compute tpus queued-resources delete "${REQ_NAMES[$i]}" --zone "${REQ_ZONES[$i]}" --force --quiet >/dev/null 2>&1 || true
+SUB_NAMES=()
+SUB_ZONES=()
+win=""
+win_zone=""
+
+cleanup_submitted_requests() {
+  for i in ${!SUB_NAMES[@]+"${!SUB_NAMES[@]}"}; do
+    gc compute tpus queued-resources delete "${SUB_NAMES[$i]}" --zone "${SUB_ZONES[$i]}" --force --quiet >/dev/null 2>&1 || true
   done
 }
 
 cleanup_on_abort() {
+  trap - INT TERM
   echo >&2
   echo "중단 신호 수신. 제출한 경쟁 대기열 요청을 모두 취소·정리합니다." >&2
-  cleanup_all_requests
+  cleanup_submitted_requests
   echo "exit 130"
   exit 130
 }
+
+cleanup_on_setup_abort() {
+  trap - INT TERM
+  echo >&2
+  if [ "${CLEANUP_ON_ABORT:-0}" = "1" ] && [ -n "${win:-}" ]; then
+    echo "초기 설치 중 중단 신호 수신(CLEANUP_ON_ABORT=1). 활성 TPU $win ($win_zone) 을 자동 삭제합니다." >&2
+    ZONE="$win_zone" "$(dirname "$0")/tpu-down" "$win" --no-sync >/dev/null 2>&1 \
+      || gc compute tpus queued-resources delete "$win" --zone "$win_zone" --force --quiet >/dev/null 2>&1 \
+      || echo "경고: $win ($win_zone) 자동 삭제 실패. 즉시 'ZONE=$win_zone bin/tpu-down $win' 및 'bin/check-clean'을 실행하세요." >&2
+  elif [ -n "${win:-}" ]; then
+    echo "경고: TPU $win ($win_zone) 이 이미 ACTIVE 상태로 과금 중입니다! 쓰지 않을 경우 즉시 'ZONE=$win_zone bin/tpu-down $win' 을 실행하세요." >&2
+  fi
+  echo "exit 130"
+  exit 130
+}
+
+trap cleanup_on_abort INT TERM
 
 for i in "${!REQ_NAMES[@]}"; do
   n="${REQ_NAMES[$i]}"
   z="${REQ_ZONES[$i]}"
   spot=(); [[ $n == "$prefix"-s* ]] && spot=(--spot)
-  gc compute tpus queued-resources create "$n" --node-id "$n" --zone "$z" \
+  if gc compute tpus queued-resources create "$n" --node-id "$n" --zone "$z" \
     --accelerator-type "$accel" --runtime-version "$runtime" --scopes https://www.googleapis.com/auth/cloud-platform \
-    --valid-until-duration "${wait_limit_min}m" ${spot[@]+"${spot[@]}"} --async && echo "요청: $n $z $accel ${spot[*]:-}"
+    --valid-until-duration "${wait_limit_min}m" ${spot[@]+"${spot[@]}"} --async; then
+    echo "요청: $n $z $accel ${spot[*]:-}"
+    SUB_NAMES+=("$n")
+    SUB_ZONES+=("$z")
+  else
+    echo "요청 거절/실패: $n $z $accel ${spot[*]:-}" >&2
+  fi
 done
 
-trap cleanup_on_abort INT TERM
+if [ ${#SUB_NAMES[@]} -eq 0 ]; then
+  echo "오류: 제출에 성공한 요청이 0건입니다." >&2
+  echo "exit 1"; exit 1
+fi
+
 echo "경쟁 대기 중 (최대 ${wait_limit_min}분). Ctrl+C로 중단하면 제출된 대기 요청을 자동 정리합니다."
 
-win=""
-win_zone=""
 wait_start=$(date +%s)
 while [ -z "$win" ]; do
   sleep 30
   line="$(date +%T)"; alive=0
-  for i in "${!REQ_NAMES[@]}"; do
-    n="${REQ_NAMES[$i]}"
-    z="${REQ_ZONES[$i]}"
+  for i in "${!SUB_NAMES[@]}"; do
+    n="${SUB_NAMES[$i]}"
+    z="${SUB_ZONES[$i]}"
     s=$(gc compute tpus queued-resources describe "$n" --zone "$z" --format='value(state.state)' 2>/dev/null || echo RETRY)
     line+=" $n=${s:-NONE}"
     case $s in
@@ -100,22 +131,22 @@ while [ -z "$win" ]; do
   echo "$line"
   if [ -z "$win" ] && [ "$alive" -eq 0 ]; then
     echo "모든 요청이 실패했습니다. 실패·정지 요청을 정리합니다." >&2
-    cleanup_all_requests
+    cleanup_submitted_requests
     echo "남은 요청이 있는지 bin/tpu-status 또는 bin/check-clean으로 확인하세요." >&2
     echo "exit 1"; exit 1
   fi
   if [ -z "$win" ] && (( $(date +%s) - wait_start >= wait_limit_min * 60 )); then
     echo "대기 시간 ${wait_limit_min}분 초과. 모든 요청을 취소·정리합니다." >&2
-    cleanup_all_requests
+    cleanup_submitted_requests
     echo "exit 1"; exit 1
   fi
 done
 
-trap - INT TERM
+trap cleanup_on_setup_abort INT TERM
 echo "승자: $win ($win_zone). 나머지 경쟁 요청을 동기 삭제합니다."
-for i in "${!REQ_NAMES[@]}"; do
-  n="${REQ_NAMES[$i]}"
-  z="${REQ_ZONES[$i]}"
+for i in "${!SUB_NAMES[@]}"; do
+  n="${SUB_NAMES[$i]}"
+  z="${SUB_ZONES[$i]}"
   [ "$n" = "$win" ] && continue
   deleted=0
   for attempt in 1 2 3; do

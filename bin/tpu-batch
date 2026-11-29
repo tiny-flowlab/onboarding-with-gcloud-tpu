@@ -26,13 +26,33 @@ src="$BUCKET/jobs/$job"
 log="$root/logs/batch-$job"; mkdir -p "$log"
 say() { echo "[$(date +%T)] $*" | tee -a "$log/driver.log"; }
 count() { gc storage cat "$1" 2>/dev/null | grep -c . || true; }
+q() { printf '%q ' "$@"; }
 
 win=""
+current_try=""
+
+safe_tpu_down() {
+  local target="$1"
+  shift || true
+  if "$bin/tpu-down" "$target" "$@"; then
+    return 0
+  fi
+  return 1
+}
+
 cleanup_batch_abort() {
+  trap - INT TERM
   say "중단 신호 수신."
+  if [ -z "${win:-}" ] && [ -n "${current_try:-}" ] && [ -f "$log/race-$current_try.log" ]; then
+    win=$(grep -o 'WIN=[^ ]*' "$log/race-$current_try.log" | tail -1 | cut -d= -f2 || true)
+    local rz
+    rz=$(grep -o 'ZONE=[^ ]*' "$log/race-$current_try.log" | tail -1 | cut -d= -f2 || true)
+    [ -n "$rz" ] && export ZONE="$rz"
+  fi
   if [ -n "${win:-}" ]; then
-    say "활성 TPU $win ($ZONE) 정리를 시도합니다."
-    "$bin/tpu-down" "$win" > "$log/down-abort.log" 2>&1 || echo "경고: 자동 삭제 실패 시 'ZONE=$ZONE bin/tpu-down $win' 및 'bin/check-clean'을 실행하세요." >&2
+    say "활성 TPU $win (${ZONE:-}) 정리를 시도합니다."
+    "$bin/tpu-down" "$win" > "$log/down-abort.log" 2>&1 \
+      || echo "경고: 자동 삭제 실패 시 'ZONE=$ZONE bin/tpu-down $win' 및 'bin/check-clean'을 실행하세요." >&2
   fi
   echo __BATCH_FAIL__
   exit 130
@@ -42,36 +62,51 @@ trap cleanup_batch_abort INT TERM
 total=$(count "$src/input.jsonl"); [ "$total" -gt 0 ] || { say "입력 없음: $src/input.jsonl"; echo __BATCH_FAIL__; exit 1; }
 say "작업 $job: 입력 ${total}건, 모델 $model, $accel ${mode_args[*]:---any}, 서빙 인자 [${serve[*]:-}]"
 short=$(echo "$job" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | cut -c1-20 | sed 's/-*$//')
+q_job=$(printf '%q' "$job")
 
 for try in $(seq 1 "${MAX_TRIES:-3}"); do
+  current_try="$try"
   say "요청 ${try}회차"
   win=""
-  "$bin/tpu-race" "b-$short-$try" "$accel" --vllm ${mode_args[@]+"${mode_args[@]}"} > "$log/race-$try.log" 2>&1
+  CLEANUP_ON_ABORT=1 "$bin/tpu-race" "b-$short-$try" "$accel" --vllm ${mode_args[@]+"${mode_args[@]}"} > "$log/race-$try.log" 2>&1
   win=$(grep -o 'WIN=[^ ]*' "$log/race-$try.log" | cut -d= -f2 || true)
   export ZONE=$(grep -o 'ZONE=[^ ]*' "$log/race-$try.log" | cut -d= -f2 || true)
   if ! grep -q '^exit 0' "$log/race-$try.log" || [ -z "$win" ]; then
     say "요청·설치 실패(로그 $log/race-$try.log)"
-    [ -n "$win" ] && { "$bin/tpu-down" "$win" --no-sync >/dev/null 2>&1 || true; }
+    if [ -n "$win" ]; then
+      if ! safe_tpu_down "$win" --no-sync >/dev/null 2>&1; then
+        say "오류: $win ($ZONE) 삭제 실패. 중복 과금을 막기 위해 중단합니다(bin/check-clean 확인 필요)."
+        echo __BATCH_FAIL__; exit 1
+      fi
+    fi
     win=""
     continue
   fi
   say "켜짐: $win ($ZONE)"
   if ! "$bin/model-pull" "$win" "$model" >> "$log/pull-$try.log" 2>&1; then
     say "모델 준비 실패(로그 $log/pull-$try.log). TPU 삭제 후 재시도"
-    "$bin/tpu-down" "$win" --no-sync >/dev/null 2>&1 || true
+    if ! safe_tpu_down "$win" --no-sync >/dev/null 2>&1; then
+      say "오류: $win ($ZONE) 삭제 실패. 중복 과금을 막기 위해 중단합니다(bin/check-clean 확인 필요)."
+      echo __BATCH_FAIL__; exit 1
+    fi
     win=""
     continue
   fi
   if ! gc compute tpus tpu-vm scp "$root/bench/vllm-batch.sh" "$root/bench/vllm-batch.py" "$win:~/" --zone "$ZONE" >> "$log/pull-$try.log" 2>&1; then
     say "배치 스크립트 전송 실패(scp). TPU 삭제 후 재시도"
-    "$bin/tpu-down" "$win" --no-sync >/dev/null 2>&1 || true
+    if ! safe_tpu_down "$win" --no-sync >/dev/null 2>&1; then
+      say "오류: $win ($ZONE) 삭제 실패. 중복 과금을 막기 위해 중단합니다(bin/check-clean 확인 필요)."
+      echo __BATCH_FAIL__; exit 1
+    fi
     win=""
     continue
   fi
-  q() { printf '%q ' "$@"; }
   if ! "$bin/tpu-ssh" "$win" "BUCKET=$BUCKET ACCEL=$accel CONCURRENCY=${CONCURRENCY:-64} SYNC_SEC=${SYNC_SEC:-60} nohup bash ~/vllm-batch.sh $(q "$job" "$model" "$tp" "${MAXLEN:-8192}" ${serve[@]+"${serve[@]}"}) > ~/batch.log 2>&1 < /dev/null &" >> "$log/pull-$try.log" 2>&1; then
     say "배치 원격 시작 실패(ssh). TPU 삭제 후 재시도"
-    "$bin/tpu-down" "$win" --no-sync >/dev/null 2>&1 || true
+    if ! safe_tpu_down "$win" --no-sync >/dev/null 2>&1; then
+      say "오류: $win ($ZONE) 삭제 실패. 중복 과금을 막기 위해 중단합니다(bin/check-clean 확인 필요)."
+      echo __BATCH_FAIL__; exit 1
+    fi
     win=""
     continue
   fi
@@ -102,7 +137,7 @@ for try in $(seq 1 "${MAX_TRIES:-3}"); do
       win=""
       continue 2
     fi
-    st=$("$bin/tpu-ssh" "$win" "cat ~/jobs/$job/status 2>/dev/null; tail -1 ~/batch.log 2>/dev/null" 2>/dev/null || true)
+    st=$("$bin/tpu-ssh" "$win" "cat ~/jobs/$q_job/status 2>/dev/null; tail -1 ~/batch.log 2>/dev/null" 2>/dev/null || true)
     if rc=$(echo "$st" | grep -o '__BATCH_DONE__ rc=[0-9]*' | head -1 | cut -d= -f2) && [ -n "$rc" ]; then
       done_n=$(gc storage cat "$src/out/out-*.jsonl" 2>/dev/null | python3 -c '
 import sys, json
@@ -113,7 +148,10 @@ for l in sys.stdin:
     if "output" in d: ok.add(d["id"])  # 오류 파일(out-*.errors.jsonl) 줄은 output이 없다
 print(len(ok))' 2>/dev/null || true)
       say "VM 처리 끝(rc=$rc). 완료 ${done_n:-?}/${total}건"
-      "$bin/tpu-down" "$win" > "$log/down-$try.log" 2>&1 || true
+      if ! "$bin/tpu-down" "$win" > "$log/down-$try.log" 2>&1; then
+        say "오류: 작업 완료 후 TPU $win ($ZONE) 삭제에 실패했습니다(로그 $log/down-$try.log). 즉시 bin/tpu-down $win 및 bin/check-clean을 실행하세요."
+        echo __BATCH_FAIL__; exit 1
+      fi
       say "TPU 삭제: $(tail -3 "$log/down-$try.log" | tr '\n' ' ')"
       win=""
       case $rc in

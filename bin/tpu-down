@@ -7,7 +7,17 @@ source "$(dirname "$0")/../config/env.sh"
 name=${1:?사용: tpu-down <이름> [--no-sync]}
 state=$(gc compute tpus queued-resources describe "$name" --zone "$ZONE" --format='value(state.state)' 2>/dev/null || true)
 
+on_sync_abort() {
+  trap - INT TERM
+  echo >&2
+  echo "백업 중 중단 신호 수신. 과금 방지를 위해 TPU $name ($ZONE) 삭제를 계속 진행합니다." >&2
+  gc compute tpus queued-resources delete "$name" --zone "$ZONE" --force --quiet || true
+  "$(dirname "$0")/check-clean" || true
+  exit 130
+}
+
 if [ "$state" = ACTIVE ] && [ "${2:-}" != --no-sync ]; then
+  trap on_sync_abort INT TERM
   echo "~/out -> $BUCKET/results/$name/"
   gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0 --command \
     "[ -d ~/out ] && gcloud storage rsync -r ~/out $BUCKET/results/$name || echo '~/out 없음, 건너뜀'" \
@@ -16,6 +26,7 @@ if [ "$state" = ACTIVE ] && [ "${2:-}" != --no-sync ]; then
   if gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0 --command "[ -d ~/.cache/vllm ]" >/dev/null 2>&1; then
     "$(dirname "$0")/vllm-cache" push "$name" || echo "경고: 컴파일 캐시 올리기 실패(삭제는 계속 진행합니다)" >&2
   fi
+  trap - INT TERM
 fi
 
 gc compute tpus queued-resources delete "$name" --zone "$ZONE" --force --quiet

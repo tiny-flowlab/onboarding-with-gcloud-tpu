@@ -18,12 +18,17 @@ except Exception:
     print(json.dumps({"decision": "allow"}))
     sys.exit(0)
 
+try:
+    exec_num = int(data.get("executionNum") or 0)
+except (TypeError, ValueError):
+    exec_num = 0
+
 continuation = bool(
     data.get("continuationActive")
     or data.get("continuation_active")
     or data.get("stopHookActive")
     or data.get("stop_hook_active")
-    or (int(data.get("executionNum") or 0) > 0)
+    or (exec_num > 0)
 )
 fully_idle = data.get("fullyIdle", True)
 reason = data.get("terminationReason", "")

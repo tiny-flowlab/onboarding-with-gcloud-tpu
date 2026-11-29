@@ -10,11 +10,10 @@ source "$(dirname "$0")/../config/env.sh"
 name=${1:?사용: model-pull <TPU이름> <HF모델ID>}
 model=${2:?HF 모델 ID (예: Qwen/Qwen3-0.6B)}
 src="$BUCKET/models/$model"
-dst="\$HOME/models/$model"
 
 q_model=$(printf '%q' "$model")
 q_src=$(printf '%q' "$src")
-q_dst=$(printf '%q' "$dst")
+dst="\$HOME/models/$q_model"
 exclude_opt=""
 if [ -n "${HF_EXCLUDE:-}" ]; then
   exclude_opt="--exclude $(printf '%q' "$HF_EXCLUDE")"

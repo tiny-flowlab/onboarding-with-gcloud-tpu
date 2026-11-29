@@ -6,10 +6,15 @@ source "$(dirname "$0")/../config/env.sh"
 state="$(dirname "$0")/../logs/credit-last.json"
 mkdir -p "$(dirname "$state")"
 
-if ! pull_out=$(gc pubsub subscriptions pull "$BUDGET_SUB" --auto-ack --limit 100 --format=json 2>&1); then
+err_f="$(mktemp)"
+trap 'rm -f "$err_f"' EXIT
+
+if ! pull_out=$(gc pubsub subscriptions pull "$BUDGET_SUB" --auto-ack --limit 100 --format=json 2>"$err_f"); then
   echo "경고: 예산 Pub/Sub 구독('$BUDGET_SUB')을 조회하지 못했습니다." >&2
   echo "  GCP 결제 예산 알림을 Pub/Sub 구독에 연결한 뒤 사용할 수 있는 선택 도구입니다." >&2
-  echo "  상세 오류: $pull_out" >&2
+  if [ -s "$err_f" ]; then
+    echo "  상세 오류: $(cat "$err_f")" >&2
+  fi
   exit 1
 fi
 
@@ -50,14 +55,15 @@ start = (d.get("costIntervalStart") or "")[:10]
 if cur == "USD":
     used = amount
     print(f"누적 사용액({start}~): ${used:,.2f} USD")
+    if total > 0:
+        print(f"남은 크레딧(근사): 약 ${total - used:,.2f} / ${total:,.2f} ({(total - used) / total:.1%})")
 elif cur == "KRW":
     used = amount / rate if rate > 0 else amount
     print(f"누적 사용액({start}~): {amount:,.0f} KRW ≈ ${used:,.2f} (환율 {rate:,.2f})")
+    if total > 0:
+        print(f"남은 크레딧(근사): 약 ${total - used:,.2f} / ${total:,.2f} ({(total - used) / total:.1%})")
 else:
-    used = amount
-    print(f"누적 사용액({start}~): {amount:,.2f} {cur} (원 통화 기준, USD 직접 비교 주의)")
+    print(f"누적 사용액({start}~): {amount:,.2f} {cur} (USD/KRW 외 통화 — 환율 미적용으로 USD 잔액 계산 생략)")
 
-if total > 0:
-    print(f"남은 크레딧(근사): 약 ${total - used:,.2f} / ${total:,.2f} ({(total - used) / total:.1%})")
 print(f"최근 보고 시각: {d.get('publishTime', '')}")
 EOF
