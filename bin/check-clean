@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 모든 zone에 걸쳐 과금 또는 대기 중인 자원(Cloud TPU 요청, TPU VM, GCE VM/Flex-start, 고아 디스크, 공인 IP)이
-# 0건인지 한 번에 검증한다. 모두 0건이면 .agents/.state/tpu_touched 마커도 해제한다.
+# 모든 zone에 걸쳐 과금 또는 대기 중인 자원(Cloud TPU 요청, TPU VM, GCE VM/Flex-start, 고아 디스크, 예약된 IP)이
+# 0건인지 한 번에 검증합니다. 조회 오류가 없고 모두 0건일 때만 .agents/.state/tpu_touched 마커를 해제합니다.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,14 +8,28 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT_DIR/config/env.sh"
 
 dirty=0
+check_err=0
 
 check_kind() {
   local title="$1"; shift
-  local out
-  out=$("$@" 2>/dev/null || true)
-  if [ -n "$out" ]; then
+  local out_f err_f rc out err
+  out_f="$(mktemp)"
+  err_f="$(mktemp)"
+  rc=0
+  "$@" >"$out_f" 2>"$err_f" || rc=$?
+  out="$(cat "$out_f")"
+  err="$(cat "$err_f")"
+  rm -f "$out_f" "$err_f"
+
+  if [ "$rc" -ne 0 ]; then
+    echo "[조회 실패] $title (종료 코드 $rc)"
+    if [ -n "$err" ]; then
+      printf '%s\n' "$err" | head -n 3 | sed 's/^/  /'
+    fi
+    check_err=1
+  elif [ -n "$out" ]; then
     echo "[주의: 자원 발견] $title"
-    echo "$out" | sed 's/^/  /'
+    printf '%s\n' "$out" | sed 's/^/  /'
     dirty=1
   else
     echo "[0건 확인] $title"
@@ -44,7 +58,10 @@ check_kind "예약된 외부/내부 IP 주소 (addresses)" \
   --format="value(name,region.basename(),address,status)"
 
 echo
-if [ "$dirty" -eq 0 ]; then
+if [ "$check_err" -ne 0 ]; then
+  echo "결과: CHECK_FAILED (일부 항목 조회에 실패해 0건을 확정할 수 없습니다. gcloud 로그인·네트워크·API 권한을 확인하세요)"
+  exit 3
+elif [ "$dirty" -eq 0 ]; then
   rm -f "$ROOT_DIR/.agents/.state/tpu_touched"
   echo "결과: CLEAN (남아 있는 TPU·VM·디스크·IP 과금 자원이 0건입니다)"
 else

@@ -1,25 +1,38 @@
 #!/usr/bin/env bash
-# SessionStart 훅: 세션 시작 시 .env 준비 상태와 핵심 비용 원칙을 빠르게 주입한다(네트워크 호출 없음).
+# SessionStart 훅: 세션 시작 시 .env 준비 상태와 핵심 비용 원칙을 빠르게 주입합니다(네트워크 호출 없음).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cat >/dev/null || true
 
 python3 - "$ROOT_DIR" <<'PY'
-import json, os, sys
+import json, os, shlex, sys
 
 root = sys.argv[1]
 env_path = os.path.join(root, ".env")
-vals = {}
-if os.path.exists(env_path):
-    with open(env_path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
+
+def parse_env_file(path):
+    vals = {}
+    if not os.path.exists(path):
+        return vals
+    with open(path, encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
+            if line.startswith("export "):
+                line = line[7:].lstrip()
             k, v = line.split("=", 1)
-            vals[k.strip()] = v.strip().strip('"').strip("'")
+            k = k.strip()
+            try:
+                parts = shlex.split(v, comments=True)
+                val = parts[0] if parts else ""
+            except ValueError:
+                val = v.split("#", 1)[0].strip().strip('"').strip("'")
+            vals[k] = val
+    return vals
 
+vals = parse_env_file(env_path)
 proj = vals.get("PROJECT_ID", "")
 bucket = vals.get("BUCKET", "")
 region = vals.get("REGION", "us-east5")

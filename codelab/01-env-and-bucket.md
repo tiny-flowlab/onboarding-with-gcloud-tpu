@@ -1,8 +1,8 @@
-# 01. 환경 점검·쿼터·비공개 버킷 준비 (비용 $0)
+# 01. 환경 점검·쿼터·비공개 버킷 준비
 
 TPU를 켜기 전에 로컬 `.env` 설정, `gcloud` 경로·로그인 상태, zone별 진짜 쿼터, 그리고 모델과 결과를 담아 둘 동일 리전 비공개 버킷을 먼저 준비합니다. 이 장의 모든 과정은 **클라우드 과금 $0**(빈 버킷 기준)입니다.
 
-> **사전 조건**: 이 장의 모든 명령은 로컬에 `gcloud CLI`가 설치되어 있고 `gcloud auth login`으로 GCP 계정에 로그인된 상태를 전제로 합니다. 아직 확인하지 않았다면 `00-0` 절의 `gcloud --version` / `gcloud auth list` / `gcloud projects list`를 먼저 실행하세요.
+> **사전 조건**: 이 장의 모든 명령은 로컬에 `gcloud CLI`가 설치되어 있고 `gcloud auth login`으로 GCP 계정에 로그인된 상태를 전제로 합니다. 아직 확인하지 않았다면 `0-0` 절의 `gcloud --version` / `gcloud auth list` / `gcloud projects list`를 먼저 실행하세요.
 
 ---
 
@@ -18,13 +18,13 @@ cp .env.example .env
 
 ```bash
 PROJECT_ID="my-tpu-project"           # GCP 프로젝트 ID
-REGION="us-east5"                     # TPU를 사용할 리전 (v6e 추천: us-east5)
-ZONE="us-east5-b"                     # 단일 요청 기본 zone
+REGION="us-east5"                     # TPU를 사용할 리전 (데이터센터 권역, v6e 추천: us-east5)
+ZONE="us-east5-b"                     # 단일 요청 기본 zone (리전 내 물리 구역)
 RACE_ZONES="us-east5-a,us-east5-b"    # 동시 요청(tpu-race)에 사용할 zone 목록
-BUCKET="gs://my-tpu-project-us-east5" # 같은 리전에 만들 비공개 버킷 이름
+BUCKET="gs://my-tpu-project-us-east5" # 같은 리전에 만들 비공개 버킷 이름 (전 세계 고유해야 함)
 ```
 
-> **주의 — `gcloud` 중복 설치 피하기**: 터미널에서 `which gcloud`가 비어 있다고 바로 SDK를 새로 깔지 마세요. `~/.local/google-cloud-sdk/bin/gcloud`나 `~/google-cloud-sdk/bin/gcloud`에 이미 설치·로그인되어 있는 경우가 많습니다. `config/env.sh`는 이 경로들을 자동으로 찾아 연결합니다.
+> **주의 — `gcloud` 중복 설치 피하기**: 터미널에서 `which gcloud`가 비어 있다고 바로 SDK를 새로 깔지 마세요. `~/.local/google-cloud-sdk/bin/gcloud`, `~/google-cloud-sdk/bin/gcloud`, `/opt/google-cloud-sdk/bin/gcloud` 등에 이미 설치·로그인되어 있는 경우가 많습니다. `config/env.sh`는 이 경로들을 자동으로 찾아 연결합니다.
 
 ---
 
@@ -35,7 +35,7 @@ BUCKET="gs://my-tpu-project-us-east5" # 같은 리전에 만들 비공개 버킷
 - 같은 리전(예: `us-east5` TPU ↔ `us-east5` 버킷) 사이에는 데이터 전송 요금이 **$0**이고 속도도 초당 수백 MB가 나옵니다(33GB 이미지 모델을 약 2~3분 만에 복사).
 - 반면 다른 리전에 버킷을 두면 모델 한 번 읽을 때마다 리전 간 네트워크 전송 요금이 붙습니다.
 
-### ① `gcloud` 원본 명령
+### ① 버킷 생성 `gcloud` 원본 명령
 
 > **잠깐 — `gc` 명령이란?** 아래 `source config/env.sh`를 실행하면 `.env` 값을 읽어 `gcloud --project "$PROJECT"`를 짧게 부르는 `gc` 함수가 현재 터미널 세션에 등록됩니다. 새 터미널을 열었다면 반드시 `source config/env.sh`를 먼저 실행하거나, `gc` 대신 `gcloud --project "$PROJECT"`를 직접 입력하세요.
 
@@ -45,13 +45,20 @@ source config/env.sh
 # 필수 API 활성화 (최초 1회)
 gc services enable tpu.googleapis.com compute.googleapis.com storage.googleapis.com
 
-# 동일 리전 비공개 버킷 생성 (soft-delete 0초: 모델 삭제 후 7일 유예 과금 방지)
+# 동일 리전 비공개 버킷 생성
+# - uniform-bucket-level-access: 객체별 ACL 대신 IAM으로 일관된 권한 관리
+# - public-access-prevention: 외부 공개 URL 노출 원천 차단
+# - soft-delete-duration=0: 모델 삭제 후 7일 유예 과금 방지
+# (버킷 이름은 전 세계 GCP에서 고유해야 하므로 이미 존재 오류 시 고유 접미사를 붙이세요)
 gc storage buckets create "$BUCKET" \
   --location="$REGION" \
   --uniform-bucket-level-access \
   --public-access-prevention \
   --soft-delete-duration=0
 ```
+
+> **제한된 IAM 계정 / 조직 프로젝트 체크리스트**:
+> 프로젝트 소유자(`Owner`)가 아닌 계정이라면 TPU·VM·버킷 조작을 위해 `roles/tpu.admin`, `roles/compute.instanceAdmin.v1`, `roles/storage.admin`, `roles/serviceusage.serviceUsageAdmin`, `roles/iam.serviceAccountUser` 권한이 필요합니다. 또한 TPU VM이 버킷에 접근하려면 기본 GCE 서비스 계정에 버킷 `roles/storage.objectAdmin` 권한이 있어야 합니다.
 
 버킷 내부는 작업 중 스크립트들이 자동으로 아래 폴더 구조로 나누어 씁니다:
 - `$BUCKET/models/<HF모델ID>/` — 한 번 받은 Hugging Face 가중치 영구 캐시 (GB당 월 약 $0.02)
@@ -65,7 +72,7 @@ gc storage buckets create "$BUCKET" \
 bin/check-env
 ```
 
-`bin/check-env`는 `.env` 값, `gcloud` 로그인 계정, API 활성 상태, 버킷 리전이 `REGION`과 정확히 일치하는지, 로컬 폴더 용량이 10GB 이내인지를 한 번에 검사합니다.
+`bin/check-env`는 `.env` 값, `gcloud` 로그인 계정, API 활성 상태, 버킷 리전·공개 차단 상태, 로컬 폴더 용량이 10GB 이내인지를 한 번에 검사합니다.
 
 ---
 
@@ -75,13 +82,14 @@ bin/check-env
 
 반드시 **사용하려는 각 zone에서 어떤 TPU 타입과 머신 타입이 열리는지** 두 경로를 모두 확인합니다.
 
-### ① `gcloud` 원본 명령
+### ① 쿼터 조회 `gcloud` 원본 명령
 
 ```bash
 source config/env.sh
 
-# 경로 A: Cloud TPU API 기준 각 zone에서 지원하는 가속기 타입 확인
-for z in ${RACE_ZONES//,/ }; do
+# 경로 A: Cloud TPU API 기준 각 zone에서 지원하는 가속기 타입 확인 (bash / zsh 공통)
+printf '%s\n' "$RACE_ZONES" | tr ',' '\n' | while read -r z; do
+  [ -n "$z" ] || continue
   echo "=== Cloud TPU ($z) ==="
   gc compute tpus accelerator-types list --zone="$z" --format="value(type)" \
     | grep -E '^(v6e|v5p|v5litepod)-(1|4|8)$' || true
@@ -91,15 +99,20 @@ done
 gc compute machine-types list --zones="$RACE_ZONES" --filter="name~ct6e" \
   --format="table(name,zone.basename(),guestCpus,memoryMb)"
 
-# 프로젝트의 TPU 서비스 쿼터 상세 조회
-gc services quota list --service=tpu.googleapis.com --consumer="projects/$PROJECT" 2>/dev/null | head -n 40
+# 프로젝트의 TPU 서비스 실제 쿼터 상세 조회 (Service Usage API view=FULL)
+TOKEN=$(gc auth print-access-token)
+curl -sf -H "Authorization: Bearer $TOKEN" \
+  "https://serviceusage.googleapis.com/v1beta1/projects/$PROJECT/services/tpu.googleapis.com/consumerQuotaMetrics?view=FULL" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); [print(m.get("metric"), "->", [(l.get("effectiveLimit"), l.get("dimensions")) for l in m.get("consumerQuotaLimits",[]) for l in l.get("quotaBuckets",[])][:3]) for m in d.get("metrics",[]) if "tpu" in m.get("metric","").lower()]'
 ```
 
-> **실전 팁**: 쿼터 표에 코어 숫자가 보여도 특정 기종의 일반(On-demand) 대기열 제출 권한이 프로젝트에서 막혀 있고 Spot만 받아지는 경우가 있습니다(예: `v5p-8` 일반 요청 시 `does not have permission to submit requests into this queue` 거절). 다음 장에서 처음 요청을 넣을 때 꼭 생성 여부를 확인하는 이유입니다.
+> **실전 팁**: 쿼터 표에 코어 숫자가 보여도 특정 기종의 일반(On-demand) 대기열 제출 권한이 프로젝트에서 막혀 있고 Spot 요청만 허용되는 경우가 있습니다(예: `v5p-8` 일반 요청 시 `does not have permission to submit requests into this queue` 거절). 다음 장에서 처음 요청을 넣을 때 꼭 생성 여부를 확인하는 이유입니다.
 
 ### ② Antigravity에게 맡기기 (`tpu-onboard-check` 스킬 자동 활용)
 
 > **Antigravity에게**:
 > `"내 .env 설정과 버킷 리전이 맞는지 bin/check-env로 확인하고, RACE_ZONES에서 v6e와 v5p를 Cloud TPU 대기열·Spot·Flex-start로 각각 쓸 수 있는지 zone별로 조사해서 표로 알려 줘. 유료 자원은 아무것도 만들지 마."`
 
-모든 항목이 `[통과]`로 나왔다면 이제 실제 TPU 자리를 잡으러 갑니다: **[02. TPU 할당받기 →](02-tpu-allocation.md)**
+모든 항목이 `[통과]`로 나왔다면 이제 실제 TPU 자리를 잡으러 갑니다:
+
+← [이전: 00. 출발선 점검과 Antigravity 안전 제어](00-antigravity-control.md) | [목차](README.md) | **[다음: 02. TPU 할당받기 →](02-tpu-allocation.md)**

@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# 남은 크레딧(USD, 근사) = CREDIT_USD - 예산 Pub/Sub 구독(BUDGET_SUB)이 보고한 누적 사용액 / USDKRW.
+# 남은 크레딧(USD, 근사) = CREDIT_USD - 예산 Pub/Sub 구독(BUDGET_SUB)이 보고한 누적 사용액.
 set -euo pipefail
 source "$(dirname "$0")/../config/env.sh"
 
 state="$(dirname "$0")/../logs/credit-last.json"
 mkdir -p "$(dirname "$state")"
 
-gc pubsub subscriptions pull "$BUDGET_SUB" --auto-ack --limit 100 --format=json \
-  | python3 -I -c '
+if ! pull_out=$(gc pubsub subscriptions pull "$BUDGET_SUB" --auto-ack --limit 100 --format=json 2>&1); then
+  echo "경고: 예산 Pub/Sub 구독('$BUDGET_SUB')을 조회하지 못했습니다." >&2
+  echo "  GCP 결제 예산 알림을 Pub/Sub 구독에 연결한 뒤 사용할 수 있는 선택 도구입니다." >&2
+  echo "  상세 오류: $pull_out" >&2
+  exit 1
+fi
+
+printf '%s' "$pull_out" | python3 -I -c '
 import base64, json, os, sys
 state, hist = sys.argv[1], sys.argv[2]
 best = json.load(open(state)) if os.path.exists(state) else None
-with open(hist, "a") as h:
+with open(hist, "a", encoding="utf-8") as h:
     for m in (x["message"] for x in json.load(sys.stdin)):
         data = m["data"]
         try:
@@ -24,7 +30,7 @@ with open(hist, "a") as h:
         if best is None or d["publishTime"] > best["publishTime"]:
             best = d
 if best is not None:
-    json.dump(best, open(state + ".new", "w"), ensure_ascii=False)
+    json.dump(best, open(state + ".new", "w", encoding="utf-8"), ensure_ascii=False)
     os.replace(state + ".new", state)
 ' "$state" "$(dirname "$state")/credit-history.jsonl"
 
@@ -35,11 +41,23 @@ fi
 
 python3 -I - "$state" "$CREDIT_USD" "$USDKRW" <<'EOF'
 import json, sys
-d = json.load(open(sys.argv[1]))
+d = json.load(open(sys.argv[1], encoding="utf-8"))
 total, rate = float(sys.argv[2]), float(sys.argv[3])
-used_krw = float(d["costAmount"])
-used = used_krw / rate
-print(f"누적 사용액({d['costIntervalStart'][:10]}~): {used_krw:,.0f} {d.get('currencyCode', '')} ≈ ${used:,.2f}")
-print(f"남은 크레딧(근사): 약 ${total - used:,.2f} / ${total:,.2f} ({(total - used) / total:.1%}, 환율 {rate:,.2f})")
-print(f"최근 보고 시각: {d['publishTime']}")
+amount = float(d["costAmount"])
+cur = (d.get("currencyCode") or "USD").upper()
+start = (d.get("costIntervalStart") or "")[:10]
+
+if cur == "USD":
+    used = amount
+    print(f"누적 사용액({start}~): ${used:,.2f} USD")
+elif cur == "KRW":
+    used = amount / rate if rate > 0 else amount
+    print(f"누적 사용액({start}~): {amount:,.0f} KRW ≈ ${used:,.2f} (환율 {rate:,.2f})")
+else:
+    used = amount
+    print(f"누적 사용액({start}~): {amount:,.2f} {cur} (원 통화 기준, USD 직접 비교 주의)")
+
+if total > 0:
+    print(f"남은 크레딧(근사): 약 ${total - used:,.2f} / ${total:,.2f} ({(total - used) / total:.1%})")
+print(f"최근 보고 시각: {d.get('publishTime', '')}")
 EOF

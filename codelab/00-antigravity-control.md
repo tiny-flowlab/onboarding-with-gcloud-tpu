@@ -73,11 +73,11 @@ Antigravity는 프로젝트 루트의 `AGENTS.md`와 `.agents/` 디렉터리를 
 프롬프트 규칙만으로는 실수를 100% 막을 수 없기 때문에 `.agents/hooks/pre-command-guard.sh`와 `stop-check.sh`가 도구 실행 앞뒤를 지킵니다.
 
 1. **과금 및 영구 삭제 명령 강제 확인 (`"decision": "force_ask"`)**
-   - `bin/tpu-up`, `bin/tpu-race`, `bin/tpu-batch`, `gcloud compute tpus ... create`, `gcloud compute instances create`, `bin/model-gc --delete`, `gcloud storage rm -r` 실행 시 "항상 허용" 캐시가 있어도 무조건 사용자에게 다시 승인을 묻습니다.
+   - `bin/tpu-up`, `bin/tpu-race`, `bin/tpu-batch`, `gcloud` / `gc` 기반 생성 명령(`compute tpus ... create`, `compute instances create`, `compute disks create`, `storage buckets create`), `bin/model-gc --delete`, `gcloud` / `gc` 기반 영구 삭제(`storage rm -r`, `storage buckets delete`) 실행 시 "항상 허용" 권한이 저장되어 있더라도 무조건 사용자에게 승인을 묻습니다.
 2. **위험 명령 및 미설정 실행 즉시 차단 (`"decision": "deny"`)**
-   - `pkill -f ... && ...` 같은 자기 종료 유발 복합 명령이나, `.env`를 아직 채우지 않은 상태에서의 TPU 기동 시도를 실행 전에 차단하고 올바른 방법을 알려 줍니다.
+   - `pkill -f ... && ...` 같은 자기 종료 유발 복합 명령이나, `.env`를 아직 채우지 않은 상태에서의 TPU/버킷 생성 시도를 실행 전에 차단하고 올바른 방법을 알려 줍니다.
 3. **턴 종료 전 잔여 과금 자원 리마인더 (`Stop` 훅)**
-   - 이번 세션에서 TPU 생성 명령을 실행한 기록(`.agents/.state/tpu_touched`)이 있는데 아직 `bin/check-clean` 확인을 하지 않고 대화를 끝내려 하면, 에이전트에게 남은 과금 자원 점검을 1회 자동으로 환기합니다.
+   - 이번 세션에서 TPU/VM 생성 명령을 실행한 기록(`.agents/.state/tpu_touched`)이 있는데 아직 `bin/check-clean` 확인을 하지 않고 대화를 끝내려 하면, 에이전트에게 남은 과금 자원 점검을 1회 자동으로 환기합니다.
    - *(참고)* Antigravity의 `Stop` 훅은 `{"hooks": [...]}` 래퍼 없이 **평면 배열(`[{"type": "command", ...}]`)** 로 작성해야 정상 파싱됩니다.
 4. **TPU 대기 최대 1시간(60분) 상한 (`AGENTS.md`, `tpu-up`, `tpu-race`)**
    - `WAITING_FOR_RESOURCES` / `PENDING` 대기는 최대 60분을 상한으로 두며, 60분 초과 시 즉시 대기 요청을 취소·삭제하고 `bin/check-clean`으로 0원 정리합니다.
@@ -85,13 +85,16 @@ Antigravity는 프로젝트 루트의 `AGENTS.md`와 `.agents/` 디렉터리를 
 로컬에서 이 훅이 잘 동작하는지 비용 $0으로 직접 시험해 볼 수 있습니다:
 
 ```bash
-# 과금 명령을 넣었을 때 force_ask가 반환되는지 확인
+# 1) 과금 명령 테스트: .env 설정 전에는 "deny", .env 설정 후에는 "force_ask" 반환 확인
 echo '{"toolCall":{"name":"run_command","args":{"CommandLine":"bin/tpu-up demo v6e-1"}},"hookEventName":"PreToolUse"}' \
   | (cd .agents && ./hooks/pre-command-guard.sh)
 
-# 위험한 pkill 복합 명령을 넣었을 때 deny가 반환되는지 확인
+# 2) 위험한 pkill 복합 명령을 넣었을 때 항상 "deny"가 반환되는지 확인
 echo '{"toolCall":{"name":"run_command","args":{"CommandLine":"pkill -f test.sh && bash test.sh"}},"hookEventName":"PreToolUse"}' \
   | (cd .agents && ./hooks/pre-command-guard.sh)
+
+# 3) (.env 설정 후 테스트했다면) 테스트용으로 기록된 임시 마커 정리
+rm -f .agents/.state/tpu_touched
 ```
 
 ---
@@ -108,4 +111,6 @@ echo '{"toolCall":{"name":"run_command","args":{"CommandLine":"pkill -f test.sh 
 > **Antigravity에게 첫 요청 보내기**:
 > `"이 저장소에 설정된 규칙·스킬·훅이 잘 준비되어 있는지 확인해 주고, 비용 0원 범위에서 다음 단계로 뭘 하면 될지 안내해 줘."`
 
-다음 장에서는 `.env`를 채우고 내 GCP 프로젝트의 실제 TPU 쿼터와 비공개 버킷을 준비합니다: **[01. 환경 점검·쿼터·비공개 버킷 준비 →](01-env-and-bucket.md)**
+다음 장에서는 `.env`를 채우고 내 GCP 프로젝트의 실제 TPU 쿼터와 비공개 버킷을 준비합니다:
+
+← [목차 (codelab/README.md)](README.md) | **[다음: 01. 환경 점검·쿼터·비공개 버킷 준비 →](01-env-and-bucket.md)**

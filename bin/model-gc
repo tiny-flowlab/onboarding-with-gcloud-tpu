@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 버킷 models/ 의 모델별 용량·마지막 사용일·월 보관 비용을 보여 주고, 오래 안 쓴 모델을 표시한다.
-# 사용: model-gc                    목록(기본 30일 기준, DAYS=60 model-gc 처럼 바꿀 수 있음)
+# 버킷 models/ 의 모델별 용량·마지막 사용일·월 보관 비용을 보여 주고, 오래 안 쓴 모델을 표시합니다.
+# 사용: model-gc                    목록(기본 30일 기준, DAYS=60 model-gc 처럼 변경 가능)
 #       model-gc --notify           오래 안 쓴 모델이 있으면 NOTIFY_CMD로 알림(삭제 안 함)
-#       model-gc --delete <ID>...   지정한 모델만 삭제. 버킷 soft delete가 꺼져 있으면 되돌릴 수 없다.
+#       model-gc --delete <ID>...   지정한 모델만 삭제. 버킷 soft delete가 꺼져 있으면 되돌릴 수 없습니다.
 set -euo pipefail
 source "$(dirname "$0")/../config/env.sh"
 DAYS=${DAYS:-30}
@@ -20,25 +20,43 @@ if [ "${1:-}" = --delete ]; then
 fi
 
 now=$(date +%s); stale=(); total=0
-printf '%-40s %8s %12s %6s %8s\n' MODEL GB LAST_USED DAYS USD/월
+printf '%-40s %8s %12s %6s %8s\n' MODEL GB LAST_USED DAYS USD/MO
 for org in $(gc storage ls "$BUCKET/models/" 2>/dev/null | sed "s|$BUCKET/models/||; s|/$||"); do
   for id in $(gc storage ls "$BUCKET/models/$org/" 2>/dev/null | sed "s|$BUCKET/models/||; s|/$||"); do
-    bytes=$(gc storage du -s "$BUCKET/models/$id" | awk '{print $1}')
+    bytes=$(gc storage du -s "$BUCKET/models/$id" 2>/dev/null | awk '{print $1}')
+    bytes=${bytes:-0}
     last=$(gc storage cat "$BUCKET/models/$id/.last-used" 2>/dev/null | awk '{print $1}' || true)
-    [ -n "$last" ] || last=$(gc storage ls -l -r "$BUCKET/models/$id/**" | awk '$2 ~ /^20/ {print substr($2,1,10)}' | sort | tail -1)
-    age=$(( (now - $(date -d "$last" +%s)) / 86400 ))
+    [ -n "$last" ] || last=$(gc storage ls -l -r "$BUCKET/models/$id/**" 2>/dev/null | awk '$2 ~ /^20/ {print substr($2,1,10)}' | sort | tail -1 || true)
+    if [ -n "$last" ]; then
+      age=$(python3 - "$now" "$last" <<'PY'
+import datetime, sys
+now = int(sys.argv[1])
+s = sys.argv[2].strip()
+try:
+    dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    print(max(0, (now - int(dt.timestamp())) // 86400))
+except Exception:
+    print(0)
+PY
+)
+    else
+      last="unknown"
+      age=0
+    fi
     gb=$(awk -v b="$bytes" 'BEGIN{printf "%.1f", b/1e9}'); total=$(( total + bytes ))
     usd=$(awk -v b="$bytes" -v p=$GB_MONTH_USD 'BEGIN{printf "%.2f", b/1e9*p}')
-    mark=""; [ "$age" -ge "$DAYS" ] && { mark=" ← ${DAYS}일 넘게 안 씀"; stale+=("$id(${gb}GB, ${age}일)"); }
+    mark=""; [ "$age" -ge "$DAYS" ] && { mark=" ← ${DAYS}일 이상 미사용"; stale+=("$id(${gb}GB, ${age}일)"); }
     printf '%-40s %8s %12s %6s %8s%s\n' "$id" "$gb" "$last" "$age" "$usd" "$mark"
   done
 done
 awk -v b="$total" -v p=$GB_MONTH_USD 'BEGIN{printf "합계 %.1fGB, 월 약 $%.2f\n", b/1e9, b/1e9*p}'
 
 if [ "${1:-}" = --notify ] && [ ${#stale[@]} -gt 0 ]; then
-  msg="버킷 모델 정리 후보(${DAYS}일 넘게 안 씀): ${stale[*]}. 확인 후 bin/model-gc --delete <ID>"
+  msg="버킷 모델 정리 후보(${DAYS}일 이상 미사용): ${stale[*]}. 확인 후 bin/model-gc --delete <ID>"
   echo "$(date '+%F %T') $msg"
   if [ -n "${NOTIFY_CMD:-}" ] && [ -x "$NOTIFY_CMD" ]; then
-    "$NOTIFY_CMD" --agent model-gc --status failure --message "$msg" --workdir "$(dirname "$0")/.."
+    "$NOTIFY_CMD" "$msg"
   fi
 fi

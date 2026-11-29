@@ -18,7 +18,7 @@ TPU는 일반 소형 VM처럼 "만들기"를 누른다고 즉시 켜지지 않�
 | `gcloud` 명령 | `gcloud compute tpus queued-resources create` | `gcloud compute instances create --provisioning-model=FLEX_START` |
 | 1칩 / 4칩 이름 예 | `v6e-1` / `v6e-4` | `ct6e-standard-1t` / `ct6e-standard-4t` |
 | 적용 쿼터 | Cloud TPU API 쿼터 | Compute Engine API(선점형) 쿼터 |
-| 과금 모델 | 일반(On-demand, 칩당 약 $2.7/h) 또는 Spot | Flex-start 할인 요금 |
+| 과금 모델 | 일반(On-demand, 칩당 약 $2.7/h) 또는 **Spot**(저렴하나 여유 회수 시 예고 없이 종료) | Flex-start 할인 요금 |
 | 최대 대기 시간 | `--valid-until-duration` (기본 `60m`, `WAIT_TIMEOUT_MIN`) | `--request-valid-for-duration` (**90초 ~ 최대 2시간**) |
 | 켜진 뒤 자동 종료 | 직접 삭제할 때까지 계속 과금 | `--max-run-duration`(최대 7일) 도달 시 **자동 삭제(비용 상한선)** |
 | 대기 → 과금 상태 | `WAITING_FOR_RESOURCES` → `ACTIVE` | `PENDING` → `RUNNING` |
@@ -99,6 +99,11 @@ gc compute instances list --filter="name=my-flex-tpu"
 
 - `--request-valid-for-duration`은 최대 `2h`(7,200초)까지만 허용됩니다(`3h`를 주면 API 오류 발생).
 - **혼잡 리전 참고**: `us-east5` 등 수요가 높은 리전에서는 Flex-start가 재고 부족(`stockout`)이나 15~20분 이상 `PENDING`으로 멈출 수 있습니다. 15~20분 내 배정되지 않으면 과금 $0 상태에서 취소·삭제하고 아래 `bin/tpu-race`로 전환하는 편이 빠릅니다.
+- **자동화 스크립트 호환 안내**: 이어지는 03~06장의 `bin/tpu-setup`, `bin/tpu-ssh`, `bin/model-pull`, `bin/tpu-down`은 **경로 A(Cloud TPU 대기열)** 전용입니다. 코드랩 전 과정을 그대로 따라 하려면 `2-2` 또는 `2-4`를 사용하세요. 만약 Flex-start VM(`my-flex-tpu`) 위에서 직접 환경을 깔아야 한다면 아래 `gcloud compute` 명령으로 `bootstrap/setup.sh`를 전송·실행할 수 있습니다:
+  ```bash
+  gc compute scp bootstrap/setup.sh my-flex-tpu:~/ --zone="$ZONE"
+  gc compute ssh my-flex-tpu --zone="$ZONE" --command="bash ~/setup.sh"
+  ```
 
 ---
 
@@ -119,7 +124,7 @@ bin/tpu-race demo v6e-1
 export TPU=demo-ob ZONE=us-east5-b
 ```
 
-> **이중 과금 주의**: 자리가 한꺼번에 풀리는 순간 두 대가 몇 초 차이로 함께 프로비저닝될 수 있습니다. `bin/tpu-race`는 승자가 나오는 즉시 나머지를 **동기(`--force --quiet`) 삭제**하고 마지막에 `bin/tpu-status`를 출력합니다. 여러 기종(`v6e-1` + `v6e-4` 등)을 섞어 요청할 때는 싼 기종이 30분 이상 안 잡힐 때만 추가하세요.
+> **이중 과금 및 중단 주의**: 자리가 한꺼번에 풀리는 순간 두 대가 몇 초 차이로 함께 프로비저닝될 수 있습니다. `bin/tpu-race`는 승자가 나오는 즉시 나머지를 **동기(`--force --quiet`) 재시도 삭제**하고 마지막에 `bin/tpu-status`를 출력합니다. 또한 대기 중 `Ctrl+C`로 중단하면 제출한 대기 요청을 자동으로 정리하려 시도하지만, 네트워크가 끊겼다면 반드시 `bin/check-clean`으로 잔여 요청이 0건인지 확인하세요. 여러 기종(`v6e-1` + `v6e-4` 등)을 섞어 요청할 때는 저렴한 기종이 30분 이상 안 잡힐 때만 추가하세요.
 
 ### ② Antigravity에게 맡기기 (`tpu-lifecycle` 스킬 + `PreToolUse` 과금 훅 작동)
 
@@ -128,4 +133,6 @@ export TPU=demo-ob ZONE=us-east5-b
 
 에이전트가 `bin/tpu-race`를 실행하려는 순간 `.agents/hooks.json`의 `PreToolUse` 훅이 작동해 사용자에게 최종 과금 승인 창(`force_ask`)을 한 번 더 띄워 안전하게 보호합니다.
 
-켜진 TPU 위에서 첫 PyTorch 모델을 바로 올려 보겠습니다: **[03. TorchTPU로 Transformers 모델 첫 로드 →](03-torchtpu-transformers.md)**
+켜진 TPU 위에서 첫 PyTorch 모델을 바로 올려 보겠습니다:
+
+← [이전: 01. 환경 점검·쿼터·비공개 버킷 준비](01-env-and-bucket.md) | [목차](README.md) | **[다음: 03. TorchTPU로 Transformers 모델 첫 로드 →](03-torchtpu-transformers.md)**

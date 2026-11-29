@@ -33,12 +33,15 @@ description: >-
 1. **경로 A — Cloud TPU API 쿼터 (`view=FULL`)**:
    ```bash
    source config/env.sh
-   gc services quota list --service=tpu.googleapis.com \
-     --consumer="projects/$PROJECT" --filter="metric:tpu" 2>/dev/null | head -n 60
+   TOKEN=$(gc auth print-access-token)
+   curl -sf -H "Authorization: Bearer $TOKEN" \
+     "https://serviceusage.googleapis.com/v1beta1/projects/$PROJECT/services/tpu.googleapis.com/consumerQuotaMetrics?view=FULL" \
+     | python3 -c 'import json,sys; d=json.load(sys.stdin); [print(m.get("metric"), "->", [(l.get("effectiveLimit"), l.get("dimensions")) for l in m.get("consumerQuotaLimits",[]) for l in l.get("quotaBuckets",[])][:3]) for m in d.get("metrics",[]) if "tpu" in m.get("metric","").lower()]'
    ```
    또는 Compute/TPU 리전 쿼터 및 사용 가능 가속기 타입을 zone별로 조회한다:
    ```bash
-   for z in ${RACE_ZONES//,/ }; do
+   printf '%s\n' "$RACE_ZONES" | tr ',' '\n' | while read -r z; do
+     [ -n "$z" ] || continue
      echo "=== $z ==="
      gc compute tpus accelerator-types list --zone="$z" --format="value(type)" | grep -E '^(v6e|v5p|v5litepod)-(1|4|8)$' || true
    done

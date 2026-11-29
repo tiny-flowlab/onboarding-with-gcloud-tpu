@@ -1,21 +1,44 @@
 #!/usr/bin/env bash
-# cron용 감시. 켜진 지 ALERT_HOURS 시간이 넘은 TPU VM이 있으면 출력 및 NOTIFY_CMD로 알린다(자동 삭제는 하지 않는다).
+# cron용 감시. 켜진 지 ALERT_HOURS 시간이 넘은 TPU VM 또는 GCE VM이 있으면 출력 및 NOTIFY_CMD로 알립니다(자동 삭제는 하지 않습니다).
 set -euo pipefail
 source "$(dirname "$0")/../config/env.sh"
 
 now=$(date +%s)
 alerts=()
+
+calc_hours() {
+  python3 - "$1" "$2" <<'PY'
+import datetime, sys
+now = int(sys.argv[1])
+s = sys.argv[2].strip()
+try:
+    dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    print(max(0, (now - int(dt.timestamp())) // 3600))
+except Exception:
+    print(0)
+PY
+}
+
 while IFS=$'\t' read -r name zone type created; do
   [ -n "$name" ] || continue
-  hours=$(( (now - $(date -d "$created" +%s)) / 3600 ))
-  if [ "$hours" -ge "$ALERT_HOURS" ]; then alerts+=("$name($type, $zone) ${hours}시간째 켜짐"); fi
+  hours=$(calc_hours "$now" "$created")
+  if [ "$hours" -ge "$ALERT_HOURS" ]; then alerts+=("TPU:$name($type, $zone) ${hours}시간째 켜짐"); fi
 done < <(gc compute tpus tpu-vm list --zone=- \
-  --format='value[separator="\t"](name.basename(), name.segment(3), acceleratorType, createTime)')
+  --format='value[separator="\t"](name.basename(), name.segment(3), acceleratorType, createTime)' 2>/dev/null || true)
+
+while IFS=$'\t' read -r name zone mtype created; do
+  [ -n "$name" ] || continue
+  hours=$(calc_hours "$now" "$created")
+  if [ "$hours" -ge "$ALERT_HOURS" ]; then alerts+=("GCE:$name($mtype, $zone) ${hours}시간째 켜짐"); fi
+done < <(gc compute instances list --filter="status=RUNNING" \
+  --format='value[separator="\t"](name, zone.basename(), machineType.basename(), creationTimestamp)' 2>/dev/null || true)
 
 if [ ${#alerts[@]} -gt 0 ]; then
-  msg="TPU 장시간 켜짐 경고: ${alerts[*]}. 작업이 끝났으면 bin/tpu-down <이름>"
+  msg="TPU/VM 장시간 켜짐 경고: ${alerts[*]}. 작업이 끝났으면 bin/tpu-down <이름> 또는 인스턴스 삭제"
   echo "$(date '+%F %T') $msg"
   if [ -n "${NOTIFY_CMD:-}" ] && [ -x "$NOTIFY_CMD" ]; then
-    "$NOTIFY_CMD" --agent tpu-watch --status failure --message "$msg" --workdir "$(dirname "$0")/.."
+    "$NOTIFY_CMD" "$msg"
   fi
 fi

@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # Stop 훅: 이번 세션에서 TPU 생성 명령을 실행한 기록(.agents/.state/tpu_touched)이 남아 있는데
-# 아직 bin/check-clean 확인 없이 턴을 마치려 하면 단 1회(continuationActive == false) 점검을 요청한다.
+# 아직 bin/check-clean 확인 없이 턴을 마치려 하면 단 1회(continuationActive == false) 점검을 요청합니다.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-PAYLOAD="$(cat)"
 
-python3 - "$ROOT_DIR" "$PAYLOAD" <<'PY'
+python3 - "$ROOT_DIR" 3<&0 <<'PY'
 import json, os, sys
 
 root = sys.argv[1]
-raw = sys.argv[2]
+raw = os.fdopen(3, "r", encoding="utf-8", errors="replace").read()
 marker_path = os.path.join(root, ".agents", ".state", "tpu_touched")
 
 try:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 커밋 및 외부 공개 전에 개인 식별 정보, 토큰, 로컬 .env 추적 여부를 검사한다.
-# 로컬 .env가 있으면 PROJECT_ID·BUCKET·NOTIFY_CMD 값을 동적으로 읽어 하드코딩 여부를 함께 검사한다.
+# 커밋 및 외부 공개 전에 개인 식별 정보, 토큰, 로컬 .env 추적 여부를 검사합니다.
+# 로컬 .env가 있으면 PROJECT_ID·BUCKET·NOTIFY_CMD·HF_TOKEN 등을 동적으로 읽어 하드코딩 여부를 함께 검사합니다.
 # 사용: bin/check-public-ready [--strict-external]
 #   --strict-external        : 내부 작업 트래커 문구(예: Plane 연동 줄)까지 실패로 처리
 #   EXTRA_SECRET_PATTERNS=...: 쉼표 구분 추가 금지 문자열(선택)
@@ -13,12 +13,33 @@ STRICT_EXT=0
 cd "$ROOT_DIR"
 
 python3 - "$ROOT_DIR" "$STRICT_EXT" <<'PY'
-import os, re, subprocess, sys
+import os, re, shlex, subprocess, sys
 
 root = sys.argv[1]
 strict_ext = sys.argv[2] == "1"
 errors = []
 notes = []
+
+def parse_env_file(path):
+    vals = {}
+    if not os.path.exists(path):
+        return vals
+    with open(path, encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[7:].lstrip()
+            k, v = line.split("=", 1)
+            k = k.strip()
+            try:
+                parts = shlex.split(v, comments=True)
+                val = parts[0] if parts else ""
+            except ValueError:
+                val = v.split("#", 1)[0].strip().strip('"').strip("'")
+            vals[k] = val
+    return vals
 
 # 1. .env 파일이 git에 추적되고 있는지 검사
 if os.path.isdir(os.path.join(root, ".git")):
@@ -50,9 +71,13 @@ for dirpath, dirnames, filenames in os.walk(root):
 
 # 3. 공통 시크릿 패턴 (범용)
 secret_patterns = [
-    ("이메일 주소 포함", re.compile(r"[A-Za-z0-9._%+-]+@(gmail|naver|daum|kakao|google)\.com", re.I)),
+    ("개인/기업 이메일 주소 포함", re.compile(r"[A-Za-z0-9._%+-]+@(?!example\.(?:com|org|net)\b)(?!users\.noreply\.github\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}", re.I)),
+    ("GCP 서비스 계정 이메일 포함", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.iam\.gserviceaccount\.com\b", re.I)),
     ("Hugging Face 토큰 의심 문자열", re.compile(r"\bhf_[A-Za-z0-9]{24,}\b")),
     ("GCP API 키 의심 문자열", re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b")),
+    ("GitHub PAT 의심 문자열", re.compile(r"\b(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b")),
+    ("Telegram 봇 토큰 의심 문자열", re.compile(r"\b[0-9]{8,10}:AA[0-9A-Za-z_-]{30,}\b")),
+    ("GCP 서비스 계정 키 JSON 필드 포함", re.compile(r'"private_key_id"\s*:')),
     ("개인키(Private Key) 블록 포함", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
 ]
 
@@ -60,23 +85,25 @@ secret_patterns = [
 env_path = os.path.join(root, ".env")
 placeholders = {"", "your-gcp-project-id", "gs://your-private-tpu-bucket", "your-private-tpu-bucket"}
 if os.path.exists(env_path):
-    vals = {}
-    with open(env_path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            vals[k.strip()] = v.strip().strip('"').strip("'")
+    vals = parse_env_file(env_path)
     proj = vals.get("PROJECT_ID", "")
     if proj not in placeholders and len(proj) >= 4:
         secret_patterns.append(("로컬 .env PROJECT_ID 하드코딩", re.compile(re.escape(proj), re.I)))
     bucket = vals.get("BUCKET", "").removeprefix("gs://").strip("/")
     if bucket not in placeholders and len(bucket) >= 4:
         secret_patterns.append(("로컬 .env BUCKET 하드코딩", re.compile(re.escape(bucket), re.I)))
-    notify = os.path.basename(vals.get("NOTIFY_CMD", ""))
-    if notify and len(notify) >= 4:
-        secret_patterns.append(("로컬 .env NOTIFY_CMD 하드코딩", re.compile(re.escape(notify), re.I)))
+    notify_full = vals.get("NOTIFY_CMD", "")
+    if notify_full and len(notify_full) >= 4:
+        secret_patterns.append(("로컬 .env NOTIFY_CMD 전체 경로 하드코딩", re.compile(re.escape(notify_full), re.I)))
+    notify_base = os.path.basename(notify_full)
+    if notify_base and len(notify_base) >= 4:
+        secret_patterns.append(("로컬 .env NOTIFY_CMD 하드코딩", re.compile(re.escape(notify_base), re.I)))
+    hf_tok = vals.get("HF_TOKEN", "")
+    if hf_tok and len(hf_tok) >= 8:
+        secret_patterns.append(("로컬 .env HF_TOKEN 하드코딩", re.compile(re.escape(hf_tok))))
+    budget_sub = vals.get("BUDGET_SUB", "")
+    if budget_sub and budget_sub != "billing-budget-pull" and len(budget_sub) >= 4:
+        secret_patterns.append(("로컬 .env BUDGET_SUB 하드코딩", re.compile(re.escape(budget_sub), re.I)))
 
 # 5. 현재 로컬 사용자 홈 경로 하드코딩 검사 (일반 예시 /home/ubuntu 등은 허용)
 cur_home = os.path.expanduser("~")

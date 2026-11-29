@@ -28,18 +28,19 @@ print("TPU OK:", x.device, (x @ x).cpu().sum().item())  # TPU OK: tpu:0 8.0
 
 ---
 
-## 3-2. 켜기 전 로컬 CPU 연기 시험 (비용 $0, 선택)
+## 3-2. 켜기 전 로컬 CPU 스모크 테스트 (비용 $0, 선택)
 
 [`bench/hf-device-map-tpu.py`](../bench/hf-device-map-tpu.py)는 두 가지를 자동으로 시험합니다:
 1. `AutoModelForCausalLM.from_pretrained(..., dtype=torch.bfloat16, device_map="tpu")`가 바로 동작하는지 확인하고(실패 시 `.to("tpu")`로 자동 폴백),
 2. 같은 20토큰 생성을 **연속 2회** 실행해 1회차(XLA 그래프 컴파일 포함)와 2회차(컴파일 재사용 순수 속도)를 각각 기록합니다.
 
-TPU를 켜기 전에 로컬 PC의 CPU에서 `--tiny`(무작위 축소 Qwen3 모델) 옵션으로 스크립트가 끝까지 잘 도는지 5초 만에 확인할 수 있습니다. 로컬에 `torch`·`transformers`가 없다면 선택 단계로 건너뛰고 바로 `3-3`절로 가거나, 아래처럼 가벼운 CPU 가상환경을 먼저 만드세요:
+TPU를 켜기 전에 로컬 PC의 CPU에서 `--tiny`(무작위 축소 Qwen3 모델) 옵션으로 스크립트가 끝까지 잘 도는지 5초 만에 확인할 수 있습니다. 로컬에 `torch`·`transformers`·`accelerate`가 없다면 선택 단계로 건너뛰고 바로 `3-3`절로 가거나, 아래처럼 가벼운 CPU 가상환경을 먼저 만드세요(첫 번째 인자 `-`는 `--tiny` 모드에서 실제 모델 폴더 대신 쓰는 더미 자리표시자입니다):
 
 ```bash
-# 로컬에 torch/transformers가 없을 때만 최초 1회 실행 (CPU 전용, CUDA 없음)
+# 로컬에 torch/transformers/accelerate가 없을 때만 최초 1회 실행 (CPU 전용, CUDA 없음)
+# uv가 없다면 `python3 -m venv .venv && source .venv/bin/activate && pip install ...` 사용
 uv venv .venv && source .venv/bin/activate
-uv pip install torch transformers --extra-index-url https://download.pytorch.org/whl/cpu
+uv pip install torch transformers accelerate --extra-index-url https://download.pytorch.org/whl/cpu
 
 python3 bench/hf-device-map-tpu.py - /tmp/hf-smoke --tiny --device cpu
 cat /tmp/hf-smoke/hf-device-map.json
@@ -89,6 +90,18 @@ ZONE="$ZONE" bin/tpu-ssh "$TPU" \
 
 > **핵심 교훈**: TPU에서는 **첫 실행 시간만 보고 "느리다"고 판단하면 안 됩니다.** 첫 실행에는 항상 컴파일 비용이 들어 있으므로 반드시 워밍업 이후(2회차 이상)의 안정 속도를 따로 봐야 합니다.
 
+### ④ 다음 장으로 넘어가기 전 정리 또는 재사용
+
+04장에서도 같은 `v6e-1`을 씁니다. **잠시 쉬거나 04장에서 새 TPU를 켤 계획이라면 지금 TPU를 반드시 먼저 삭제해 이중 과금을 막으세요.** 반대로 바로 이어서 04장을 진행한다면 기존 TPU에 `--diffusers` 패키지만 추가해 그대로 재사용할 수 있습니다:
+
+```bash
+# 선택 A) 03장 실습만 마치고 정리할 때 (권장)
+ZONE="$ZONE" bin/tpu-down "$TPU"
+
+# 선택 B) 지금 켜진 demo-ob를 끄지 않고 04장 Diffusers용으로 이어서 쓸 때
+ZONE="$ZONE" bin/tpu-setup "$TPU" diffusers
+```
+
 ---
 
 ## 3-4. Antigravity에게 한 번에 맡기기 (`torchtpu-serving-bench` 스킬)
@@ -98,4 +111,6 @@ ZONE="$ZONE" bin/tpu-ssh "$TPU" \
 
 이 한 문장으로 켜기 전 검증 → 과금 승인 → 할당 → 버킷 캐싱 → 측정 → 결과 수집 → 삭제 및 0건 확인까지 전체 루프(약 11~15분, 약 $0.5~$0.7)를 안전하게 완주할 수 있습니다.
 
-이어서 33GB급 대형 이미지 생성 모델을 32GB 단일 칩에서 돌리고 2배 가속하는 방법을 살펴봅니다: **[04. TorchTPU로 Diffusers 이미지 생성 및 2배 가속 →](04-torchtpu-diffusers.md)**
+이어서 33GB급 대형 이미지 생성 모델을 32GB 단일 칩에서 돌리고 2배 가속하는 방법을 살펴봅니다:
+
+← [이전: 02. TPU 할당받기](02-tpu-allocation.md) | [목차](README.md) | **[다음: 04. TorchTPU로 Diffusers 이미지 생성 및 2배 가속 →](04-torchtpu-diffusers.md)**

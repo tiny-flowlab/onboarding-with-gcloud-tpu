@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# 대량 처리 한 건을 끝까지 돌린다: TPU 요청(tpu-race) → 모델 → bench/vllm-batch.sh → 끝나면 tpu-down.
-# Spot이 중간에 회수되면 요청을 지우고 다시 요청해 남은 것만 처리한다(결과는 버킷 jobs/<작업>/out/에 쌓임).
+# 대량 처리 한 건을 끝까지 돌립니다: TPU 요청(tpu-race) → 모델 준비 → bench/vllm-batch.sh → 끝나면 tpu-down.
+# Spot이 중간에 회수되면 요청을 지우고 다시 요청해 남은 것만 처리합니다(결과는 버킷 jobs/<작업>/out/에 쌓임).
 # 준비: 버킷 $BUCKET/jobs/<작업>/input.jsonl (한 줄에 {"id", "messages" 또는 "prompt", 선택 "max_tokens" 등})
 # 사용: tpu-batch <작업이름> <HF모델ID> [TPU타입=v6e-4] [--any|--spot-only|--ondemand-only] [-- vllm serve 추가 인자...]
 #   기본은 --any(zone × 일반·Spot 동시 요청). 환경변수: MAX_TRIES(요청 반복, 기본 3), TIMEOUT_MIN(한 번 켜진 뒤 최대, 기본 180),
-#   MAXLEN(기본 8192), CONCURRENCY(기본 64), SYNC_SEC(기본 60), POLL_SEC(상태 확인 간격, 기본 60)
-# 끝 줄: __BATCH_OK__ / __BATCH_PARTIAL__(일부 실패, TPU는 삭제) / __BATCH_TIMEOUT__(TPU를 켜 둔 채 멈춤) / __BATCH_FAIL__
+#   KEEP_ON_TIMEOUT(1이면 타임아웃 시 TPU 유지, 기본 0=자동 tpu-down), MAXLEN(기본 8192), CONCURRENCY(기본 64), SYNC_SEC(기본 60), POLL_SEC(상태 확인 간격, 기본 60)
+# 끝 줄: __BATCH_OK__ / __BATCH_PARTIAL__(일부 실패, TPU 삭제) / __BATCH_TIMEOUT__(타임아웃, 기본 자동 tpu-down) / __BATCH_FAIL__
 set -uo pipefail
 source "$(dirname "$0")/../config/env.sh"
 bin=$(cd "$(dirname "$0")" && pwd); root=$(dirname "$bin")
 
 job=${1:?사용: tpu-batch <작업이름> <HF모델ID> [TPU타입] [--any|--spot-only|--ondemand-only] [-- serve 인자]}
 model=${2:?HF 모델 ID}; shift 2
-accel=v6e-4; mode=; serve=()
+accel=v6e-4; mode_args=(); serve=()
 while [ $# -gt 0 ]; do
   case $1 in
-    --spot-only|--ondemand-only) mode=$1 ;;
-    --any) mode= ;;   # zone × 일반·Spot 모두 요청, 먼저 켜진 것 사용
+    --spot-only|--ondemand-only) mode_args=("$1") ;;
+    --any) mode_args=() ;;   # zone × 일반·Spot 모두 요청, 먼저 켜진 것 사용
     --) shift; serve=("$@"); break ;;
     *) accel=$1 ;;
   esac; shift
@@ -27,34 +27,82 @@ log="$root/logs/batch-$job"; mkdir -p "$log"
 say() { echo "[$(date +%T)] $*" | tee -a "$log/driver.log"; }
 count() { gc storage cat "$1" 2>/dev/null | grep -c . || true; }
 
+win=""
+cleanup_batch_abort() {
+  say "중단 신호 수신."
+  if [ -n "${win:-}" ]; then
+    say "활성 TPU $win ($ZONE) 정리를 시도합니다."
+    "$bin/tpu-down" "$win" > "$log/down-abort.log" 2>&1 || echo "경고: 자동 삭제 실패 시 'ZONE=$ZONE bin/tpu-down $win' 및 'bin/check-clean'을 실행하세요." >&2
+  fi
+  echo __BATCH_FAIL__
+  exit 130
+}
+trap cleanup_batch_abort INT TERM
+
 total=$(count "$src/input.jsonl"); [ "$total" -gt 0 ] || { say "입력 없음: $src/input.jsonl"; echo __BATCH_FAIL__; exit 1; }
-say "작업 $job: 입력 ${total}건, 모델 $model, $accel $mode, 서빙 인자 [${serve[*]}]"
-short=$(echo "$job" | tr -c 'a-z0-9' '-' | cut -c1-20 | sed 's/-*$//')
+say "작업 $job: 입력 ${total}건, 모델 $model, $accel ${mode_args[*]:---any}, 서빙 인자 [${serve[*]:-}]"
+short=$(echo "$job" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | cut -c1-20 | sed 's/-*$//')
 
 for try in $(seq 1 "${MAX_TRIES:-3}"); do
-  say "요청 $try회차"
-  "$bin/tpu-race" "b-$short-$try" "$accel" --vllm $mode > "$log/race-$try.log" 2>&1
-  win=$(grep -o 'WIN=[^ ]*' "$log/race-$try.log" | cut -d= -f2); export ZONE=$(grep -o 'ZONE=[^ ]*' "$log/race-$try.log" | cut -d= -f2)
+  say "요청 ${try}회차"
+  win=""
+  "$bin/tpu-race" "b-$short-$try" "$accel" --vllm ${mode_args[@]+"${mode_args[@]}"} > "$log/race-$try.log" 2>&1
+  win=$(grep -o 'WIN=[^ ]*' "$log/race-$try.log" | cut -d= -f2 || true)
+  export ZONE=$(grep -o 'ZONE=[^ ]*' "$log/race-$try.log" | cut -d= -f2 || true)
   if ! grep -q '^exit 0' "$log/race-$try.log" || [ -z "$win" ]; then
-    say "요청·설치 실패(로그 $log/race-$try.log)"; [ -n "$win" ] && "$bin/tpu-down" "$win" --no-sync >/dev/null 2>&1
+    say "요청·설치 실패(로그 $log/race-$try.log)"
+    [ -n "$win" ] && { "$bin/tpu-down" "$win" --no-sync >/dev/null 2>&1 || true; }
+    win=""
     continue
   fi
   say "켜짐: $win ($ZONE)"
-  "$bin/model-pull" "$win" "$model" >> "$log/pull-$try.log" 2>&1 || { say "모델 준비 실패"; "$bin/tpu-down" "$win" --no-sync >/dev/null 2>&1; continue; }
-  gc compute tpus tpu-vm scp "$root/bench/vllm-batch.sh" "$root/bench/vllm-batch.py" "$win:~/" --zone "$ZONE" >/dev/null 2>&1
+  if ! "$bin/model-pull" "$win" "$model" >> "$log/pull-$try.log" 2>&1; then
+    say "모델 준비 실패(로그 $log/pull-$try.log). TPU 삭제 후 재시도"
+    "$bin/tpu-down" "$win" --no-sync >/dev/null 2>&1 || true
+    win=""
+    continue
+  fi
+  if ! gc compute tpus tpu-vm scp "$root/bench/vllm-batch.sh" "$root/bench/vllm-batch.py" "$win:~/" --zone "$ZONE" >> "$log/pull-$try.log" 2>&1; then
+    say "배치 스크립트 전송 실패(scp). TPU 삭제 후 재시도"
+    "$bin/tpu-down" "$win" --no-sync >/dev/null 2>&1 || true
+    win=""
+    continue
+  fi
   q() { printf '%q ' "$@"; }
-  "$bin/tpu-ssh" "$win" "BUCKET=$BUCKET ACCEL=$accel CONCURRENCY=${CONCURRENCY:-64} SYNC_SEC=${SYNC_SEC:-60} nohup bash ~/vllm-batch.sh $(q "$job" "$model" "$tp" "${MAXLEN:-8192}" "${serve[@]}") > ~/batch.log 2>&1 < /dev/null &" >/dev/null 2>&1
+  if ! "$bin/tpu-ssh" "$win" "BUCKET=$BUCKET ACCEL=$accel CONCURRENCY=${CONCURRENCY:-64} SYNC_SEC=${SYNC_SEC:-60} nohup bash ~/vllm-batch.sh $(q "$job" "$model" "$tp" "${MAXLEN:-8192}" ${serve[@]+"${serve[@]}"}) > ~/batch.log 2>&1 < /dev/null &" >> "$log/pull-$try.log" 2>&1; then
+    say "배치 원격 시작 실패(ssh). TPU 삭제 후 재시도"
+    "$bin/tpu-down" "$win" --no-sync >/dev/null 2>&1 || true
+    win=""
+    continue
+  fi
 
   start=$(date +%s)
   while :; do
     sleep "${POLL_SEC:-60}"
-    state=$(gc compute tpus queued-resources describe "$win" --zone "$ZONE" --format='value(state.state)' 2>/dev/null)
+    state=""
+    for check_i in 1 2 3; do
+      state=$(gc compute tpus queued-resources describe "$win" --zone "$ZONE" --format='value(state.state)' 2>/dev/null || echo RETRY)
+      [ "$state" = ACTIVE ] && break
+      [ "$check_i" -lt 3 ] && sleep 10
+    done
     if [ "$state" != ACTIVE ]; then
-      say "TPU가 꺼짐(상태 ${state:-없음}, Spot 회수 추정). 요청을 지우고 다시 요청"
-      gc compute tpus queued-resources delete "$win" --zone "$ZONE" --force --quiet >/dev/null 2>&1
+      say "TPU가 비활성 상태(${state:-없음}, Spot 회수 추정). 요청 삭제 후 재시도"
+      del_ok=0
+      for del_i in 1 2 3; do
+        if gc compute tpus queued-resources delete "$win" --zone "$ZONE" --force --quiet >/dev/null 2>&1; then
+          del_ok=1
+          break
+        fi
+        sleep 5
+      done
+      if [ "$del_ok" -eq 0 ]; then
+        say "오류: $win ($ZONE) 삭제에 실패해 중복 생성을 막기 위해 중단합니다. bin/check-clean으로 상태를 확인하세요."
+        echo __BATCH_FAIL__; exit 1
+      fi
+      win=""
       continue 2
     fi
-    st=$("$bin/tpu-ssh" "$win" "cat ~/jobs/$job/status 2>/dev/null; tail -1 ~/batch.log 2>/dev/null" 2>/dev/null)
+    st=$("$bin/tpu-ssh" "$win" "cat ~/jobs/$job/status 2>/dev/null; tail -1 ~/batch.log 2>/dev/null" 2>/dev/null || true)
     if rc=$(echo "$st" | grep -o '__BATCH_DONE__ rc=[0-9]*' | head -1 | cut -d= -f2) && [ -n "$rc" ]; then
       done_n=$(gc storage cat "$src/out/out-*.jsonl" 2>/dev/null | python3 -c '
 import sys, json
@@ -63,9 +111,11 @@ for l in sys.stdin:
     try: d = json.loads(l)
     except ValueError: continue
     if "output" in d: ok.add(d["id"])  # 오류 파일(out-*.errors.jsonl) 줄은 output이 없다
-print(len(ok))' 2>/dev/null)
+print(len(ok))' 2>/dev/null || true)
       say "VM 처리 끝(rc=$rc). 완료 ${done_n:-?}/${total}건"
-      "$bin/tpu-down" "$win" > "$log/down-$try.log" 2>&1; say "TPU 삭제: $(tail -3 "$log/down-$try.log" | tr '\n' ' ')"
+      "$bin/tpu-down" "$win" > "$log/down-$try.log" 2>&1 || true
+      say "TPU 삭제: $(tail -3 "$log/down-$try.log" | tr '\n' ' ')"
+      win=""
       case $rc in
         0) echo __BATCH_OK__; exit 0 ;;
         2) say "일부 실패(오류는 $src/out/*.errors.jsonl). 같은 명령을 다시 실행하면 실패한 것만 처리"; echo __BATCH_PARTIAL__; exit 2 ;;
@@ -74,7 +124,14 @@ print(len(ok))' 2>/dev/null)
     fi
     say "진행: $(echo "$st" | tail -1)"
     if (( $(date +%s) - start > ${TIMEOUT_MIN:-180} * 60 )); then
-      say "시간 초과. TPU $win 을 켜 둔 채 멈춤(확인 후 bin/tpu-down $win)"; echo __BATCH_TIMEOUT__; exit 3
+      if [ "${KEEP_ON_TIMEOUT:-0}" = "1" ]; then
+        say "시간 초과(KEEP_ON_TIMEOUT=1). TPU $win 을 켜 둔 채 멈춤(확인 후 ZONE=$ZONE bin/tpu-down $win)"
+      else
+        say "시간 초과(${TIMEOUT_MIN:-180}분). 과금 방지를 위해 TPU $win 을 자동 종료합니다."
+        "$bin/tpu-down" "$win" > "$log/down-timeout-$try.log" 2>&1 || say "경고: 자동 삭제 실패, ZONE=$ZONE bin/tpu-down $win 및 bin/check-clean 확인 필요"
+        win=""
+      fi
+      echo __BATCH_TIMEOUT__; exit 3
     fi
   done
 done

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# HF 모델을 TPU VM의 ~/models/<모델ID> 로 준비한다.
-# 버킷에 있으면 버킷에서 받고, 없으면 HF에서 받아 버킷에 저장해 둔다(다음부터는 버킷에서 로드).
+# HF 모델을 TPU VM의 ~/models/<모델ID> 로 준비합니다.
+# 버킷에 있으면 버킷에서 받고, 없으면 HF에서 받아 버킷에 저장해 둡니다(다음부터는 버킷에서 로드).
 # 사용: model-pull <TPU이름> <HF모델ID>   (TPU가 켜져 있고 tpu-setup이 끝난 뒤)
-#   제한(gated) 모델은 실행 전에 로컬에서 export HF_TOKEN=... 해 둔다.
-#   HF_EXCLUDE='<패턴>' 이면 그 파일은 받지 않는다(예: diffusers 저장소의 중복 단일 파일 가중치).
+#   제한(gated) 모델은 실행 전에 로컬에서 export HF_TOKEN=... 해 둡니다.
+#   HF_EXCLUDE='<패턴>' 이면 그 파일은 받지 않습니다(예: diffusers 저장소의 중복 단일 파일 가중치).
 set -euo pipefail
 source "$(dirname "$0")/../config/env.sh"
 
@@ -12,17 +12,30 @@ model=${2:?HF 모델 ID (예: Qwen/Qwen3-0.6B)}
 src="$BUCKET/models/$model"
 dst="\$HOME/models/$model"
 
-# 언어 모델은 config.json, diffusers 저장소는 model_index.json이 루트에 있다.
+q_model=$(printf '%q' "$model")
+q_src=$(printf '%q' "$src")
+q_dst=$(printf '%q' "$dst")
+exclude_opt=""
+if [ -n "${HF_EXCLUDE:-}" ]; then
+  exclude_opt="--exclude $(printf '%q' "$HF_EXCLUDE")"
+fi
+
+# 언어 모델은 config.json, diffusers 저장소는 model_index.json이 루트에 있습니다.
 if gc storage ls "$src/config.json" >/dev/null 2>&1 || gc storage ls "$src/model_index.json" >/dev/null 2>&1; then
   echo "버킷에 있음: $src -> 모든 worker의 ~/models/$model"
 else
-  echo "버킷에 없음: worker 0에서 HF로 받아 $src 에 저장"
-  gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0 --command \
-    "source ~/venv/bin/activate && HF_TOKEN='${HF_TOKEN:-}' hf download $model --local-dir $dst ${HF_EXCLUDE:+--exclude '$HF_EXCLUDE'} && gcloud storage rsync -r $dst $src"
+  echo "버킷에 없음: worker 0에서 HF로 받아 $src 에 저장합니다."
+  if [ -n "${HF_TOKEN:-}" ]; then
+    printf '%s\n' "$HF_TOKEN" | gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0 --command \
+      "IFS= read -r HF_TOKEN; export HF_TOKEN; source ~/venv/bin/activate && hf download $q_model --local-dir $dst $exclude_opt && gcloud storage rsync -r $dst $q_src"
+  else
+    gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0 --command \
+      "source ~/venv/bin/activate && hf download $q_model --local-dir $dst $exclude_opt && gcloud storage rsync -r $dst $q_src"
+  fi
 fi
 gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=all --command \
-  "mkdir -p $dst && gcloud storage rsync -r -x '\.last-used$' $src $dst"
+  "mkdir -p $dst && gcloud storage rsync -r -x '\.last-used$' $q_src $dst"
 
-# 마지막 사용일 기록. bin/model-gc가 이 날짜로 오래 안 쓴 모델을 찾는다.
+# 마지막 사용일 기록. bin/model-gc가 이 날짜로 오래 안 쓴 모델을 찾습니다.
 echo "$(date +%F) $name" | gc storage cp - "$src/.last-used" >/dev/null 2>&1 \
   || echo "경고: $src/.last-used 기록 실패(model-gc가 수정 시각으로 대신 판단)" >&2

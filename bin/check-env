@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# 과금 0원으로 로컬 .env, gcloud 인증, 프로젝트, GCS 버킷 설정 상태를 진단한다.
+# 과금 0원으로 로컬 .env, gcloud 인증, 프로젝트, GCS 버킷 설정 상태를 진단합니다.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_NAME="$(basename "$ROOT_DIR")"
+tmp_bucket_json=""
+trap 'rm -f "$tmp_bucket_json"' EXIT
+
 echo "== 1. 로컬 설정 파일(.env) 확인 =="
 if [ ! -f "$ROOT_DIR/.env" ]; then
   echo "[실패] $ROOT_DIR/.env 파일이 없습니다."
@@ -39,31 +43,44 @@ for api in tpu.googleapis.com compute.googleapis.com storage.googleapis.com; do
   if echo "$enabled_apis" | grep -qx "$api"; then
     echo "[통과] API 활성: $api"
   else
-    echo "[경고] API 미활성: $api -> 실행 필요: gcloud --project $PROJECT services enable $api"
+    echo "[경고] API 미활성: $api -> 실행 필요: $GCLOUD --project $PROJECT services enable $api"
   fi
 done
 
 echo
 echo "== 4. GCS 버킷($BUCKET) 상태 및 리전 일치 확인 =="
-if gc storage buckets describe "$BUCKET" --format="json(location,iamConfiguration.publicAccessPrevention,softDeletePolicy.retentionDurationSeconds)" >/tmp/onboard_bucket_check.$$ 2>/dev/null; then
-  python3 - "$BUCKET" "$REGION" "/tmp/onboard_bucket_check.$$" <<'PY'
+tmp_bucket_json="$(mktemp)"
+if gc storage buckets describe "$BUCKET" --format="json(location,public_access_prevention,soft_delete_policy,iamConfiguration.publicAccessPrevention,softDeletePolicy)" >"$tmp_bucket_json" 2>/dev/null; then
+  python3 - "$BUCKET" "$REGION" "$tmp_bucket_json" <<'PY'
 import json, sys
 bucket, region, path = sys.argv[1], sys.argv[2].upper(), sys.argv[3]
 d = json.load(open(path, encoding="utf-8"))
 loc = (d.get("location") or "").upper()
-pap = ((d.get("iamConfiguration") or {}).get("publicAccessPrevention") or "")
-sd = ((d.get("softDeletePolicy") or {}).get("retentionDurationSeconds"))
+pap = d.get("public_access_prevention") or ((d.get("iamConfiguration") or {}).get("publicAccessPrevention")) or ""
+sd_obj = d.get("soft_delete_policy") or d.get("softDeletePolicy") or {}
+sd = None
+if isinstance(sd_obj, dict):
+    sd = sd_obj.get("retentionDurationSeconds")
+    if sd is None:
+        sd = sd_obj.get("retention_duration_seconds")
 print(f"[통과] 버킷 존재: {bucket} (location={loc}, publicAccessPrevention={pap}, softDeleteSeconds={sd})")
 if loc and loc != region:
     print(f"[경고] 버킷 리전({loc})이 TPU REGION({region})과 다릅니다! 리전 간 데이터 전송 요금이 발생할 수 있습니다.")
+if pap and pap.lower() != "enforced":
+    print(f"[경고] 버킷 공개 차단이 'enforced'가 아닙니다(현재: {pap}). 비공개 버킷 설정(--public-access-prevention)을 권장합니다.")
 if str(sd) not in ("0", "None", ""):
     print(f"[참고] soft delete가 켜져 있습니다({sd}초). 대용량 모델 삭제 후에도 유예 기간 요금이 나올 수 있습니다.")
 PY
-  rm -f "/tmp/onboard_bucket_check.$$"
 else
   echo "[미생성/접근불가] 버킷 '$BUCKET'을 아직 찾지 못했습니다(코드랩 01장 참고해 동일 리전 비공개 버킷 생성 권장)."
 fi
 
 echo
 echo "== 5. 로컬 디렉터리 디스크 사용량 점검 (10GB 상한 규칙) =="
-du -sh "$ROOT_DIR" | awk '{print "[통과] onboarding-with-gcloud-tpu 폴더 현재 크기: " $1}'
+disk_kb=$(du -sk "$ROOT_DIR" | awk '{print $1}')
+disk_hr=$(du -sh "$ROOT_DIR" | awk '{print $1}')
+if [ "$disk_kb" -gt 10485760 ]; then
+  echo "[경고] $REPO_NAME 폴더 현재 크기: $disk_hr (로컬 10GB 상한 초과! 대용량 모델은 버킷에 보관하고 로컬에서 정리하세요)"
+else
+  echo "[통과] $REPO_NAME 폴더 현재 크기: $disk_hr (10GB 상한 이내)"
+fi
