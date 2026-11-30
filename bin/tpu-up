@@ -29,7 +29,27 @@ gc compute tpus queued-resources create "$name" --node-id "$name" --zone "$ZONE"
   --accelerator-type "$accel" --runtime-version "$runtime" --scopes https://www.googleapis.com/auth/cloud-platform \
   --valid-until-duration "${wait_limit_min}m" ${spot[@]+"${spot[@]}"}
 
-echo "자리 대기 중 (최대 ${wait_limit_min}분). Ctrl+C로 빠져나와도 요청은 유지됩니다(tpu-status로 확인, tpu-up 재실행 대신 tpu-setup $name)."
+cleanup_wait_abort() {
+  trap - INT TERM
+  echo >&2
+  if [ "${KEEP_QUEUE_ON_ABORT:-0}" = "1" ]; then
+    echo "대기 중 중단 신호 수신(KEEP_QUEUE_ON_ABORT=1). 요청 $name ($ZONE)은 유지됩니다(tpu-status로 확인)." >&2
+  else
+    echo "대기 중 중단 신호 수신. 대기 요청 $name ($ZONE)을 취소·정리합니다." >&2
+    gc compute tpus queued-resources delete "$name" --zone "$ZONE" --force --quiet >/dev/null 2>&1 || true
+  fi
+  exit 130
+}
+
+cleanup_setup_abort() {
+  trap - INT TERM
+  echo >&2
+  echo "경고: TPU $name ($ZONE) 이 이미 ACTIVE 상태로 과금 중입니다! 쓰지 않을 경우 즉시 'ZONE=$ZONE bin/tpu-down $name' 을 실행하세요." >&2
+  exit 130
+}
+
+trap cleanup_wait_abort INT TERM
+echo "자리 대기 중 (최대 ${wait_limit_min}분). Ctrl+C로 중단하면 대기 요청을 자동 취소합니다(유지하려면 KEEP_QUEUE_ON_ABORT=1)."
 wait_start=$(date +%s)
 while :; do
   state=$(gc compute tpus queued-resources describe "$name" --zone "$ZONE" --format='value(state.state)' 2>/dev/null || echo RETRY)
@@ -50,5 +70,7 @@ while :; do
   sleep 30
 done
 
+trap cleanup_setup_abort INT TERM
 "$(dirname "$0")/tpu-setup" "$name" ${extras[@]+"${extras[@]}"}
+trap - INT TERM
 echo "준비 완료. 접속: bin/tpu-ssh $name / 끝나면 반드시: bin/tpu-down $name"

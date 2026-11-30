@@ -93,6 +93,10 @@ require_env() {
     echo "오류: BUCKET이 설정되지 않았습니다. .env에 동일 리전 비공개 GCS 버킷(예: gs://my-tpu-bucket)을 입력하세요." >&2
     return 1
   fi
+  if [[ "$BUCKET" != gs://* ]]; then
+    echo "오류: BUCKET('$BUCKET')은 'gs://'로 시작해야 합니다(예: gs://my-tpu-bucket)." >&2
+    return 1
+  fi
 }
 
 if [ "${SKIP_ENV_VALIDATION:-0}" != "1" ]; then

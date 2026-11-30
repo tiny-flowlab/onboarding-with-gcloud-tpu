@@ -54,6 +54,7 @@ SUB_NAMES=()
 SUB_ZONES=()
 win=""
 win_zone=""
+pruned=0
 
 cleanup_submitted_requests() {
   for i in ${!SUB_NAMES[@]+"${!SUB_NAMES[@]}"}; do
@@ -73,6 +74,15 @@ cleanup_on_abort() {
 cleanup_on_setup_abort() {
   trap - INT TERM
   echo >&2
+  if [ "${pruned:-0}" -eq 0 ]; then
+    echo "초기 정리 중 중단 신호 수신. 남은 경쟁 대기열 요청을 정리합니다." >&2
+    for i in ${!SUB_NAMES[@]+"${!SUB_NAMES[@]}"}; do
+      n="${SUB_NAMES[$i]}"
+      z="${SUB_ZONES[$i]}"
+      [ "$n" = "${win:-}" ] && continue
+      gc compute tpus queued-resources delete "$n" --zone "$z" --force --quiet >/dev/null 2>&1 || true
+    done
+  fi
   if [ "${CLEANUP_ON_ABORT:-0}" = "1" ] && [ -n "${win:-}" ]; then
     echo "초기 설치 중 중단 신호 수신(CLEANUP_ON_ABORT=1). 활성 TPU $win ($win_zone) 을 자동 삭제합니다." >&2
     ZONE="$win_zone" "$(dirname "$0")/tpu-down" "$win" --no-sync >/dev/null 2>&1 \
@@ -161,10 +171,11 @@ for i in "${!SUB_NAMES[@]}"; do
     echo "경고: $n ($z) 삭제 확인 필요 (이미 거절되었거나 프로비저닝 중일 수 있음 -> bin/tpu-status 확인)" >&2
   fi
 done
+pruned=1
 echo "WIN=$win ZONE=$win_zone"
 
 ZONE="$win_zone" "$(dirname "$0")/tpu-setup" "$win" ${extras[@]+"${extras[@]}"}; rc=$?
-ZONE="$win_zone" "$(dirname "$0")/tpu-ssh" "$win" "df -h ~ | tail -1; free -g | sed -n 2p; source ~/venv/bin/activate; python -c 'import torch,transformers;print(\"torch\",torch.__version__,\"transformers\",transformers.__version__)'; python -c 'import vllm;print(\"vllm\",vllm.__version__)' 2>/dev/null || echo 'vllm 없음'; ([ -x ~/venv-md/bin/python ] && ~/venv-md/bin/python -c 'import jax,flax,transformers;print(\"jax\",jax.__version__,\"flax\",flax.__version__,\"transformers\",transformers.__version__)') || true" || true
+ZONE="$win_zone" "$(dirname "$0")/tpu-ssh" "$win" "df -h ~ | tail -1; free -g | sed -n 2p; source ~/venv/bin/activate; python -c 'import torch,transformers;print(\"torch\",torch.__version__,\"transformers\",transformers.__version__)' 2>/dev/null || true; python -c 'import vllm;print(\"vllm\",vllm.__version__)' 2>/dev/null || echo 'vllm 없음'; ([ -x ~/venv-md/bin/python ] && ~/venv-md/bin/python -c 'import jax,flax,transformers;print(\"jax\",jax.__version__,\"flax\",flax.__version__,\"transformers\",transformers.__version__)') || true" || true
 "$(dirname "$0")/tpu-status" || true
 echo "exit $rc"
 exit "$rc"

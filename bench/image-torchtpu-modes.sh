@@ -47,7 +47,9 @@ for m in $MODES; do
   step "cmp-$m" "$(cap "$CMP_SEC")" "${envs[@]}" "$py" "$D/qwen-image-torchtpu.py" "${common[@]}" "$d" \
     --mode staged --phase latent --seeds "$CMP_SEEDS" --rounds 1 --budget-sec 100000 "${extra[@]}"
   s=$("$py" - "$d/timing.jsonl" <<'EOF'
-import json, sys
+import json, os, sys
+if not os.path.exists(sys.argv[1]):
+    sys.exit(0)
 xs = [json.loads(l) for l in open(sys.argv[1]) if '"event": "latent"' in l]
 t = [x["total_sec"] for x in xs]
 if len(t) >= 2: print(f"{sum(t[1:]) / len(t[1:]):.2f} {t[0]:.2f} {len(t)}")
@@ -76,7 +78,9 @@ lim=$(( $(left) - 420 ))   # 복원·업로드 여유 7분
 step mass "$lim" "${envs[@]}" "$py" "$D/qwen-image-torchtpu.py" "${common[@]}" "$d" \
   --mode staged --phase latent --seeds "$SEEDS" --rounds 1 --budget-sec $(( lim - 240 )) "${extra[@]}"
 "$py" - "$d/timing.jsonl" <<'EOF' | tee -a "$OUT/summary.txt"
-import json, sys
+import json, os, sys
+if not os.path.exists(sys.argv[1]):
+    sys.exit(0)
 xs = [json.loads(l) for l in open(sys.argv[1]) if '"event": "latent"' in l]
 t = [x["total_sec"] for x in xs]
 if t:

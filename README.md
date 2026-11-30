@@ -35,6 +35,7 @@ cp .env.example .env
 bin/check-env
 
 # 3. 현재 과금 중인 잔여 TPU/VM/디스크/IP가 0건인지 확인
+#    (신규 프로젝트는 01장에서 API 활성화 후 실행; 미활성 시 CHECK_FAILED 정상)
 bin/check-clean
 
 # 4. (선택) Antigravity를 함께 쓸 경우 이 폴더에서 실행

@@ -40,14 +40,20 @@ safe_tpu_down() {
   return 1
 }
 
+parse_race_winner() {
+  local f="$1" line
+  line=$(grep '^WIN=' "$f" | tail -1 || true)
+  win=$(printf '%s\n' "$line" | grep -o 'WIN=[^ ]*' | cut -d= -f2 || true)
+  local rz
+  rz=$(printf '%s\n' "$line" | grep -o 'ZONE=[^ ]*' | cut -d= -f2 || true)
+  [ -n "$rz" ] && export ZONE="$rz"
+}
+
 cleanup_batch_abort() {
   trap - INT TERM
   say "중단 신호 수신."
   if [ -z "${win:-}" ] && [ -n "${current_try:-}" ] && [ -f "$log/race-$current_try.log" ]; then
-    win=$(grep -o 'WIN=[^ ]*' "$log/race-$current_try.log" | tail -1 | cut -d= -f2 || true)
-    local rz
-    rz=$(grep -o 'ZONE=[^ ]*' "$log/race-$current_try.log" | tail -1 | cut -d= -f2 || true)
-    [ -n "$rz" ] && export ZONE="$rz"
+    parse_race_winner "$log/race-$current_try.log"
   fi
   if [ -n "${win:-}" ]; then
     say "활성 TPU $win (${ZONE:-}) 정리를 시도합니다."
@@ -69,8 +75,7 @@ for try in $(seq 1 "${MAX_TRIES:-3}"); do
   say "요청 ${try}회차"
   win=""
   CLEANUP_ON_ABORT=1 "$bin/tpu-race" "b-$short-$try" "$accel" --vllm ${mode_args[@]+"${mode_args[@]}"} > "$log/race-$try.log" 2>&1
-  win=$(grep -o 'WIN=[^ ]*' "$log/race-$try.log" | cut -d= -f2 || true)
-  export ZONE=$(grep -o 'ZONE=[^ ]*' "$log/race-$try.log" | cut -d= -f2 || true)
+  parse_race_winner "$log/race-$try.log"
   if ! grep -q '^exit 0' "$log/race-$try.log" || [ -z "$win" ]; then
     say "요청·설치 실패(로그 $log/race-$try.log)"
     if [ -n "$win" ]; then

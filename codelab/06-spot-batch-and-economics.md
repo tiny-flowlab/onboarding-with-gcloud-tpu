@@ -54,8 +54,8 @@ MAXLEN=16384 CONCURRENCY=64 \
 ### ③ 완료 후 결과 내려받기
 
 ```bash
-mkdir -p out-my-summary-job
-gc storage cp "$BUCKET/jobs/my-summary-job/out/out-*.jsonl" out-my-summary-job/
+mkdir -p logs/out-my-summary-job
+gc storage cp "$BUCKET/jobs/my-summary-job/out/out-*.jsonl" logs/out-my-summary-job/
 ```
 
 ---

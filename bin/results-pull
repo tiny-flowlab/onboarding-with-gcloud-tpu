@@ -11,7 +11,7 @@ dst="$(dirname "$0")/../runs/$run/raw"
 mkdir -p "$dst"
 
 gc storage ls -l -r "$BUCKET/results/$name/**" | awk -v src="$BUCKET/results/$name/" '
-  $1 ~ /^[0-9]+$/ && $3 ~ /^gs:/ && $1 <= 1048576 && $3 !~ /(serve|run-[^\/]*)\.log$/ { sub(src, "", $3); print $3 }' |
+  $1 ~ /^[0-9]+$/ && $3 ~ /^gs:/ && $1 <= 1048576 && $3 !~ /(serve|run-[^\/]*)\.log$/ { if (index($3, src) == 1) print substr($3, length(src) + 1) }' |
 while read -r f; do
   mkdir -p "$dst/$(dirname "$f")"
   gc storage cp -q "$BUCKET/results/$name/$f" "$dst/$f"

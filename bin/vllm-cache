@@ -19,7 +19,7 @@ name=${2:?TPU 이름}
 accel=$(gc compute tpus tpu-vm describe "$name" --zone "$ZONE" --format='value(acceleratorType)')
 # vllm을 import하지 않고 버전만 읽는다(측정 중 TPU 런타임을 건드리지 않게).
 ver=$(gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0 --command \
-  "~/venv/bin/python -c 'import importlib.metadata as m; print(m.version(\"vllm-torchtpu\"))'" 2>/dev/null | tail -1)
+  "~/venv/bin/python -c 'import importlib.metadata as m; print(m.version(\"vllm-torchtpu\"))'" 2>/dev/null | tail -1 || true)
 [ -n "$ver" ] || { echo "vllm-torchtpu 버전을 못 읽음(설치 전?)" >&2; exit 1; }
 dst="$BUCKET/cache/vllm/${accel}-vllm${ver}"
 
@@ -28,13 +28,13 @@ case $cmd in
     if gc storage ls "$dst/" >/dev/null 2>&1; then
       echo "캐시 받기: $dst -> 모든 worker의 ~/.cache/vllm"
       gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=all --command \
-        "mkdir -p ~/.cache/vllm && gcloud storage rsync -r $dst ~/.cache/vllm >/dev/null 2>&1 && du -sh ~/.cache/vllm"
+        "mkdir -p ~/.cache/vllm && gcloud storage rsync -r $dst ~/.cache/vllm >/dev/null && du -sh ~/.cache/vllm"
     else
       echo "버킷에 캐시 없음($dst). 이번 실행은 처음부터 컴파일한다."
     fi ;;
   push)
     echo "캐시 올리기: worker 0의 ~/.cache/vllm -> $dst"
     gc compute tpus tpu-vm ssh "$name" --zone "$ZONE" --worker=0 --command \
-      "if [ -d ~/.cache/vllm ]; then du -sh ~/.cache/vllm; gcloud storage rsync -r ~/.cache/vllm $dst >/dev/null 2>&1 && echo 완료; else echo '~/.cache/vllm 없음, 건너뜀'; fi" ;;
+      "if [ -d ~/.cache/vllm ]; then du -sh ~/.cache/vllm; gcloud storage rsync -r ~/.cache/vllm $dst >/dev/null && echo 완료; else echo '~/.cache/vllm 없음, 건너뜀'; fi" ;;
   *) echo "모르는 명령: $cmd" >&2; exit 1 ;;
 esac

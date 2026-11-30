@@ -36,7 +36,7 @@ description: >-
    TOKEN=$(gc auth print-access-token)
    curl -sf -H "Authorization: Bearer $TOKEN" \
      "https://serviceusage.googleapis.com/v1beta1/projects/$PROJECT/services/tpu.googleapis.com/consumerQuotaMetrics?view=FULL" \
-     | python3 -c 'import json,sys; d=json.load(sys.stdin); [print(m.get("metric"), "->", [(l.get("effectiveLimit"), l.get("dimensions")) for l in m.get("consumerQuotaLimits",[]) for l in l.get("quotaBuckets",[])][:3]) for m in d.get("metrics",[]) if "tpu" in m.get("metric","").lower()]'
+     | REGION="$REGION" python3 -c 'import json,os,sys; reg=os.environ.get("REGION",""); d=json.load(sys.stdin); [print(m.get("metric"), "->", [(b.get("effectiveLimit"), b.get("dimensions")) for lim in m.get("consumerQuotaLimits",[]) for b in lim.get("quotaBuckets",[]) if not b.get("dimensions") or not reg or reg in str(b.get("dimensions"))]) for m in d.get("metrics",[]) if "tpu" in m.get("metric","").lower()]'
    ```
    또는 Compute/TPU 리전 쿼터 및 사용 가능 가속기 타입을 zone별로 조회한다:
    ```bash

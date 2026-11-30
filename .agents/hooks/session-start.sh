@@ -37,7 +37,7 @@ proj = vals.get("PROJECT_ID", "")
 bucket = vals.get("BUCKET", "")
 region = vals.get("REGION", "us-east5")
 
-if not os.path.exists(env_path) or not proj or proj == "your-gcp-project-id":
+if not os.path.exists(env_path) or not proj or proj == "your-gcp-project-id" or not bucket or bucket == "gs://your-private-tpu-bucket":
     msg = (
         "[onboarding-with-gcloud-tpu 온보딩 안내] 아직 로컬 .env 설정이 완료되지 않았습니다. "
         "유료 TPU 명령 실행 전 'cp .env.example .env'로 프로젝트 ID와 비공개 버킷을 설정하고 "

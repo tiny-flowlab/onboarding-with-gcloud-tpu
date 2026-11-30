@@ -13,7 +13,18 @@ GCP 쿼터 대기열이 막혀 있거나 간단한 8칩 단위(`v5litepod-8`) �
    uv pip install kaggle   # 또는 pip install kaggle
    # Kaggle 계정 설정(API -> Create New Token)에서 받은 kaggle.json을 ~/.kaggle/kaggle.json (chmod 600)에 배치
    ```
-2. **커널 제출 및 상태/출력 수령**:
+2. **커널 메타데이터 작성 및 제출 / 상태·출력 수령**:
+   ```json
+   // ./my-kaggle-kernel/kernel-metadata.json 예시
+   {
+     "id": "<사용자>/<커널-슬러그>",
+     "title": "tpu-probe",
+     "code_file": "probe.py",
+     "language": "python",
+     "kernel_type": "script",
+     "accelerator": "tpuVmV5litepod8"
+   }
+   ```
    ```bash
    # kernel-metadata.json이 있는 폴더에서 TPU 가속기("tpuVmV5litepod8")로 제출
    kaggle kernels push -p ./my-kaggle-kernel

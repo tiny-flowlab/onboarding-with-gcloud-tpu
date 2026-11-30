@@ -19,6 +19,17 @@ source "$ROOT_DIR/config/env.sh"
 echo "[통과] gcloud 경로: $GCLOUD"
 echo "[통과] PROJECT_ID=$PROJECT, REGION=$REGION, ZONE=$ZONE, RACE_ZONES=$RACE_ZONES"
 echo "[통과] BUCKET=$BUCKET, 기본 ACCEL=$ACCEL"
+if [[ "$ZONE" != "${REGION}-"* ]]; then
+  echo "[경고] ZONE($ZONE)이 REGION($REGION)과 다릅니다. 리전 간 데이터 전송 요금이 발생할 수 있습니다."
+fi
+IFS=',' read -r -a _rz_arr <<< "$RACE_ZONES"
+for _rz in ${_rz_arr[@]+"${_rz_arr[@]}"}; do
+  _rz="${_rz// /}"
+  [ -n "$_rz" ] || continue
+  if [[ "$_rz" != "${REGION}-"* ]]; then
+    echo "[경고] RACE_ZONES의 '$_rz'가 REGION($REGION)과 다릅니다. 리전 간 데이터 전송 요금이 발생할 수 있습니다."
+  fi
+done
 
 echo
 echo "== 2. gcloud 로그인 및 프로젝트 접근 확인 =="

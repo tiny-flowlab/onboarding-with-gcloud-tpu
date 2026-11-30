@@ -226,8 +226,11 @@ function enhanceContent() {
   });
 }
 
+let renderSeq = 0;
+
 async function goToStep(idx, pushHistory = true, anchorHash = "") {
   if (idx < 0 || idx >= STEPS.length) return;
+  const seq = ++renderSeq;
   currentIdx = idx;
   const step = STEPS[idx];
   doneSet.add(step.id);
@@ -250,6 +253,7 @@ async function goToStep(idx, pushHistory = true, anchorHash = "") {
 
   try {
     const md = await fetchMarkdown(step.file);
+    if (seq !== renderSeq) return;
     if (window.marked) {
       markdownBodyEl.innerHTML = marked.parse(md);
     } else {
@@ -263,6 +267,7 @@ async function goToStep(idx, pushHistory = true, anchorHash = "") {
       return;
     }
   } catch (err) {
+    if (seq !== renderSeq) return;
     markdownBodyEl.innerHTML = "";
     const h1 = document.createElement("h1");
     h1.textContent = "문서 로드 안내";
@@ -280,6 +285,7 @@ async function goToStep(idx, pushHistory = true, anchorHash = "") {
     pUrl.innerHTML = "접속 주소: <code>http://localhost:8080/site/</code>";
     markdownBodyEl.append(h1, bq, pGuide, pre, pUrl);
   }
+  if (seq !== renderSeq) return;
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -287,6 +293,7 @@ prevBtn.addEventListener("click", () => goToStep(currentIdx - 1));
 nextBtn.addEventListener("click", () => goToStep(currentIdx + 1));
 
 window.addEventListener("keydown", (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
   if (e.key === "ArrowLeft" && currentIdx > 0) goToStep(currentIdx - 1);
   if (e.key === "ArrowRight" && currentIdx < STEPS.length - 1) goToStep(currentIdx + 1);

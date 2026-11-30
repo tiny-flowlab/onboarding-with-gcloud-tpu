@@ -85,12 +85,13 @@ paid_tpu_gcloud_re = re.compile(
     gcloud_cmd_prefix + r".*\b(?:"
     r"compute\s+tpus\s+(?:queued-resources|tpu-vm)\s+create|"
     r"compute\s+instances\s+(?:bulk\s+)?create|"
-    r"compute\s+disks\s+create"
+    r"compute\s+disks\s+create|"
+    r"compute\s+addresses\s+create"
     r")\b",
     re.DOTALL,
 )
 bucket_create_re = re.compile(
-    gcloud_cmd_prefix + r".*\bstorage\s+buckets\s+create\b",
+    gcloud_cmd_prefix + r".*\bstorage\s+buckets\s+create\b|\bgsutil\b.*\bmb\b",
     re.DOTALL,
 )
 destructive_re = re.compile(

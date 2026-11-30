@@ -103,7 +103,7 @@ gc compute machine-types list --zones="$RACE_ZONES" --filter="name~ct6e" \
 TOKEN=$(gc auth print-access-token)
 curl -sf -H "Authorization: Bearer $TOKEN" \
   "https://serviceusage.googleapis.com/v1beta1/projects/$PROJECT/services/tpu.googleapis.com/consumerQuotaMetrics?view=FULL" \
-  | python3 -c 'import json,sys; d=json.load(sys.stdin); [print(m.get("metric"), "->", [(l.get("effectiveLimit"), l.get("dimensions")) for l in m.get("consumerQuotaLimits",[]) for l in l.get("quotaBuckets",[])][:3]) for m in d.get("metrics",[]) if "tpu" in m.get("metric","").lower()]'
+  | REGION="$REGION" python3 -c 'import json,os,sys; reg=os.environ.get("REGION",""); d=json.load(sys.stdin); [print(m.get("metric"), "->", [(b.get("effectiveLimit"), b.get("dimensions")) for lim in m.get("consumerQuotaLimits",[]) for b in lim.get("quotaBuckets",[]) if not b.get("dimensions") or not reg or reg in str(b.get("dimensions"))]) for m in d.get("metrics",[]) if "tpu" in m.get("metric","").lower()]'
 ```
 
 > **실전 팁**: 쿼터 표에 코어 숫자가 보여도 특정 기종의 일반(On-demand) 대기열 제출 권한이 프로젝트에서 막혀 있고 Spot 요청만 허용되는 경우가 있습니다(예: `v5p-8` 일반 요청 시 `does not have permission to submit requests into this queue` 거절). 다음 장에서 처음 요청을 넣을 때 꼭 생성 여부를 확인하는 이유입니다.

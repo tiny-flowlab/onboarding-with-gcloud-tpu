@@ -65,4 +65,10 @@ if sys.argv[1] == "diffusers":
     import diffusers, torchvision, transformers, accelerate
     print("diffusers", diffusers.__version__, "transformers", transformers.__version__, "torch", torch.__version__,
           "torchvision", torchvision.__version__, "accelerate", accelerate.__version__)
+elif sys.argv[1] == "vllm":
+    import importlib.metadata as m
+    ver = m.version("vllm-torchtpu")
+    if ver == "0.0.0":
+        raise RuntimeError("vllm-torchtpu 자리표시 버전(0.0.0)이 설치되었습니다. torch/의존성 충돌을 확인하세요.")
+    print("vllm-torchtpu", ver)
 EOF
