@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TorchTPU 실전 코드랩 — onboarding-with-gcloud-tpu</title>
+  <title>TorchTPU Hands-On Codelab — onboarding-with-gcloud-tpu</title>
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" crossorigin="anonymous"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" crossorigin="anonymous" />
@@ -20,31 +20,32 @@
       <button id="menuToggle" class="icon-btn mobile-only" aria-label="목차 열기">☰</button>
       <a href="#intro" class="brand">
         <span class="brand-badge">TPU</span>
-        <span class="brand-title">TorchTPU 실전 코드랩</span>
+        <span id="brandTitle" class="brand-title">TorchTPU Hands-On Codelab</span>
       </a>
     </div>
 
     <div class="topbar-center">
       <span id="stepCounter" class="step-counter">1 / 10</span>
-      <div class="progress-track" aria-label="진행률">
+      <div class="progress-track" aria-label="Progress">
         <div id="progressBar" class="progress-fill"></div>
       </div>
     </div>
 
     <div class="topbar-right">
-      <span id="metaTime" class="meta-pill" title="예상 소요">⏱ 5분</span>
-      <span id="metaCost" class="meta-pill cost" title="예상 GCP 비용">💰 $0</span>
-      <button id="themeToggle" class="icon-btn" aria-label="다크 모드 전환" title="다크/라이트 모드 전환">🌙</button>
+      <span id="metaTime" class="meta-pill">⏱ 5m</span>
+      <span id="metaCost" class="meta-pill cost">💰 $0</span>
+      <button id="langToggle" class="icon-btn lang-btn" aria-label="Switch language" title="Switch to Korean (한국어)">KO</button>
+      <button id="themeToggle" class="icon-btn" aria-label="Toggle dark mode" title="Toggle dark/light mode">🌙</button>
     </div>
   </header>
 
   <div class="layout">
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-header">
-        <span class="sidebar-label">코드랩 단계</span>
-        <button id="resetProgress" class="text-btn" title="읽은 기록 초기화">초기화</button>
+        <span id="sidebarLabel" class="sidebar-label">Codelab Steps</span>
+        <button id="resetProgress" class="text-btn" title="Reset reading progress">Reset</button>
       </div>
-      <nav id="stepList" class="step-list" aria-label="코드랩 목차"></nav>
+      <nav id="stepList" class="step-list" aria-label="Codelab contents"></nav>
     </aside>
 
     <div id="sidebarBackdrop" class="backdrop"></div>
@@ -52,14 +53,14 @@
     <main class="main">
       <article id="contentCard" class="codelab-card">
         <div id="markdownBody" class="markdown-body">
-          <p class="loading">코드랩 문서를 불러오는 중입니다...</p>
+          <p class="loading">Loading codelab...</p>
         </div>
       </article>
 
       <footer class="step-nav">
-        <button id="prevBtn" class="nav-btn secondary">← 이전 단계</button>
-        <div class="nav-hint">키보드 ← / → 이동 가능</div>
-        <button id="nextBtn" class="nav-btn primary">다음 단계 →</button>
+        <button id="prevBtn" class="nav-btn secondary">← Previous</button>
+        <div id="navHint" class="nav-hint">Use ← / → keys to navigate</div>
+        <button id="nextBtn" class="nav-btn primary">Next →</button>
       </footer>
     </main>
   </div>
