@@ -66,4 +66,4 @@ GCP 쿼터 대기열이 막혀 있거나 간단한 8칩 단위(`v5litepod-8`) �
 
 ---
 
-← [이전: 07. 안전 종료와 과금 자원 0건 검증](07-cleanup-and-zero-billing.md) | [목차 (codelab/ko/README.md)](README.md) | [프로젝트 홈 (README.ko.md)](../../README.ko.md)
+← [이전: 07. 안전 종료와 과금 자원 0건 검증](07-cleanup-and-zero-billing.md) | [목차 (codelab/ko/README.md)](README.md) | [프로젝트 홈 (README.md)](../../README.md#korean)
