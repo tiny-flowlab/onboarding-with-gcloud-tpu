@@ -22,14 +22,16 @@
 
 이 저장소는 **① 터미널(`gcloud` + `bin/*`) 단독 실행**과 **② Antigravity 에이전트 병행 실행**을 모두 지원합니다. Antigravity(`agy`, 로컬 AI 코딩 에이전트 CLI/IDE)가 설치되어 있지 않아도 모든 코드랩과 스크립트를 터미널에서 그대로 실습할 수 있습니다.
 
+> **사전 준비**: 웹에서 GCP 프로젝트 1개 생성([공식 가이드](https://cloud.google.com/resource-manager/docs/creating-managing-projects))·[결제 연결](https://console.cloud.google.com/billing) 및 `gcloud auth login`만 끝내면 아래 `bin/init-env`가 `.env`를 자동으로 생성합니다.
+
 ```bash
 # 0. 저장소 복제 및 이동
 git clone https://github.com/tiny-flowlab/onboarding-with-gcloud-tpu.git onboarding-with-gcloud-tpu
 cd onboarding-with-gcloud-tpu
 
-# 1. 로컬 환경 파일 생성 및 값 입력 (Git에 커밋되지 않음)
-cp .env.example .env
-# 편집기로 .env를 열어 PROJECT_ID, REGION, BUCKET 입력
+# 1. 로컬 환경 파일 자동 생성 (gcloud 로그인·프로젝트·동일 리전 버킷 조회, 비용 $0 / Git 미추적)
+bin/init-env
+# 필요하면 .env를 열어 값을 직접 수정하세요 (수동 작성 시: cp .env.example .env)
 
 # 2. 무과금($0) 온보딩 환경 점검 (버킷 생성 전에는 '[미생성]' 표시가 정상이니 01장에서 생성)
 bin/check-env
@@ -74,6 +76,7 @@ onboarding-with-gcloud-tpu/
 
 | 명령 | 과금 여부 | 설명 |
 |---|---|---|
+| `bin/init-env` | $0 | `gcloud` 로그인·프로젝트·동일 리전 버킷을 조회해 `.env` 자동 생성 (필요 시 수정) |
 | `bin/check-env` | $0 | `.env`, `gcloud`, 프로젝트, 비공개 버킷 설정 및 로컬 10GB 상한 일괄 점검 |
 | `bin/check-clean` | $0 | 전 zone TPU·대기열·Flex-start VM·디스크·예약 IP 잔여 0건 확인 |
 | `bin/tpu-status` | $0 | 현재 대기 중이거나 켜져 있는 TPU 목록 조회 |

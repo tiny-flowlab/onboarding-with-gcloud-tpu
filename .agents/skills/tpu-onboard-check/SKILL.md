@@ -21,7 +21,7 @@ description: >-
 3. 설치가 전혀 없을 때만 설치 경로·출처 URL·셸 설정 변경 여부를 사용자에게 먼저 제시하고 `ask_question`으로 승인받은 뒤 설치한다.
 
 ## 2. `.env` 구성 및 기본 환경 진단
-1. 저장소 루트에 `.env`가 없으면 `.env.example`을 안내하고 사용자에게 대상 `PROJECT_ID`, `REGION`(기본 `us-east5`), `BUCKET` 이름을 확인받는다.
+1. 저장소 루트에 `.env`가 없으면 먼저 `bin/init-env`(비용 $0)를 실행해 `gcloud` 정보(활성 계정·프로젝트·동일 리전 버킷)로 `.env`를 자동 생성한 뒤, 생성된 `PROJECT_ID`, `REGION`, `ZONE`, `RACE_ZONES`, `BUCKET` 값을 사용자에게 보여주고 수정이 필요한 항목이 있는지 확인받는다(`gcloud` 조회가 불가능한 환경일 때만 `.env.example` 수동 복사를 안내한다).
 2. `bin/check-env`를 실행해 다음 항목이 모두 통과하는지 확인한다:
    - `gcloud` 실행 가능 여부 및 활성 계정
    - 대상 프로젝트 접근 가능 여부 및 필수 API(`tpu.googleapis.com`, `compute.googleapis.com`, `storage.googleapis.com`) 활성 여부

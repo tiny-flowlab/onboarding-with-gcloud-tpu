@@ -105,7 +105,7 @@ if (paid_script_re.search(cmd) or paid_tpu_gcloud_re.search(cmd)) and not env_re
     reply(
         "deny",
         "환경 미설정 차단: 로컬 '.env' 파일에 실제 PROJECT_ID와 BUCKET이 아직 설정되지 않았습니다. "
-        "'cp .env.example .env'로 값을 채운 뒤 'bin/check-env'로 먼저 확인하세요."
+        "'bin/init-env' (또는 'cp .env.example .env')로 값을 채운 뒤 'bin/check-env'로 먼저 확인하세요."
     )
 
 if paid_script_re.search(cmd) or paid_tpu_gcloud_re.search(cmd):
@@ -123,7 +123,7 @@ if bucket_create_re.search(cmd):
         reply(
             "deny",
             "환경 미설정 차단: 로컬 '.env' 파일에 실제 PROJECT_ID와 BUCKET이 아직 설정되지 않았습니다. "
-            "'cp .env.example .env'로 값을 채운 뒤 다시 시도하세요."
+            "'bin/init-env' (또는 'cp .env.example .env')로 값을 채운 뒤 다시 시도하세요."
         )
     reply(
         "force_ask",

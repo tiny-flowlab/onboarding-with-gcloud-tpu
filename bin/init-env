@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# gcloud CLI의 로그인 계정·프로젝트·동일 리전 버킷 정보를 조회해 .env 파일을 자동 생성합니다(비용 $0).
+# 이미 .env가 있으면 덮어쓰지 않으며, 생성 후 필요할 때만 .env를 수정하면 됩니다.
+# 사용: bin/init-env [--project <ID>] [--region <리전>] [--bucket <gs://...>] [--force] [--out <경로>]
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+out_path="$ROOT_DIR/.env"
+opt_project=""
+opt_region=""
+opt_bucket=""
+force=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --project)
+      opt_project="${2:?--project 값이 필요합니다}"
+      shift
+      ;;
+    --region)
+      opt_region="${2:?--region 값이 필요합니다}"
+      shift
+      ;;
+    --bucket)
+      opt_bucket="${2:?--bucket 값이 필요합니다}"
+      shift
+      ;;
+    --out)
+      out_path="${2:?--out 값이 필요합니다}"
+      shift
+      ;;
+    --force)
+      force=1
+      ;;
+    -h|--help)
+      echo "사용: bin/init-env [--project <ID>] [--region <리전>] [--bucket <gs://...>] [--force] [--out <경로>]"
+      exit 0
+      ;;
+    *)
+      echo "오류: 알 수 없는 옵션입니다: $1" >&2
+      exit 1
+      ;;
+  esac
+  shift
+done
+
+SKIP_ENV_VALIDATION=1 source "$ROOT_DIR/config/env.sh"
+
+if [ -z "${GCLOUD:-}" ] || [ ! -x "$GCLOUD" ]; then
+  echo "오류: gcloud CLI를 찾지 못했습니다. 기존 설치 경로를 확인하거나 설치 후 다시 실행하세요." >&2
+  exit 1
+fi
+
+if [ -f "$out_path" ] && [ "$force" -eq 0 ]; then
+  echo "[유지] $out_path 파일이 이미 존재하여 덮어쓰지 않았습니다."
+  echo "  다시 생성하려면 --force 옵션을 사용하고, 설정을 확인하려면 'bin/check-env'를 실행하세요."
+  exit 0
+fi
+
+acct=$("$GCLOUD" auth list --filter=status:ACTIVE --format="value(account)" 2>/dev/null | head -n1 || true)
+if [ -z "$acct" ]; then
+  echo "오류: 활성화된 gcloud 로그인 계정이 없습니다. '$GCLOUD auth login'을 먼저 실행하세요." >&2
+  exit 1
+fi
+echo "[확인] 활성 계정: $acct"
+
+project="$opt_project"
+if [ -z "$project" ]; then
+  gc_proj=$("$GCLOUD" config get-value core/project 2>/dev/null || true)
+  [ "$gc_proj" = "(unset)" ] && gc_proj=""
+  if [ -n "$gc_proj" ]; then
+    project="$gc_proj"
+    echo "[감지] gcloud 기본 프로젝트: $project"
+  else
+    proj_list=$("$GCLOUD" projects list --format="value(projectId)" --limit=10 2>/dev/null || true)
+    proj_count=$(printf '%s\n' "$proj_list" | awk 'NF{c++} END{print c+0}')
+    if [ "$proj_count" -eq 0 ]; then
+      echo "오류: 접근 가능한 GCP 프로젝트를 찾지 못했습니다. '--project <ID>'를 지정하거나 프로젝트 권한을 확인하세요." >&2
+      exit 1
+    fi
+    project=$(printf '%s\n' "$proj_list" | awk 'NF{print; exit}')
+    echo "[감지] 접근 가능한 첫 번째 프로젝트 선택: $project"
+    if [ "$proj_count" -gt 1 ]; then
+      echo "[참고] 사용 가능한 프로젝트 목록(다른 프로젝트를 쓰려면 .env의 PROJECT_ID를 수정하세요):"
+      printf '%s\n' "$proj_list" | awk 'NF{print "  - " $0}'
+    fi
+  fi
+fi
+
+region="$opt_region"
+if [ -z "$region" ]; then
+  region="us-east5"
+  gc_region=$("$GCLOUD" config get-value compute/region 2>/dev/null || true)
+  [ "$gc_region" = "(unset)" ] && gc_region=""
+  if [ -n "$gc_region" ] && [ "$gc_region" != "$region" ]; then
+    echo "[참고] gcloud 기본 리전($gc_region) 대신 TPU(v6e) 권장 리전인 $region 으로 설정합니다. 다른 리전을 쓰려면 .env의 REGION을 수정하세요."
+  fi
+fi
+
+bucket="$opt_bucket"
+if [ -n "$bucket" ]; then
+  bucket="${bucket%/}"
+  [[ "$bucket" == gs://* ]] || bucket="gs://$bucket"
+else
+  bucket_list=$("$GCLOUD" --project "$project" storage buckets list --format="value(name,location)" 2>/dev/null || true)
+  found_bucket=$(BUCKET_LIST="$bucket_list" python3 - "$project" "$region" <<'PY'
+import os, sys
+
+proj, reg = sys.argv[1], sys.argv[2].lower()
+candidates = []
+for raw in os.environ.get("BUCKET_LIST", "").splitlines():
+    line = raw.strip()
+    if not line:
+        continue
+    parts = line.split()
+    if len(parts) < 2:
+        continue
+    name, loc = parts[0], parts[1].lower()
+    if loc == reg:
+        candidates.append(name)
+
+if not candidates:
+    sys.exit(0)
+
+preferred = f"{proj}-{reg}".lower()
+candidates.sort(key=lambda n: (
+    0 if n.lower() == preferred else (1 if "tpu" in n.lower() else 2),
+    n,
+))
+print(candidates[0])
+PY
+)
+  if [ -n "$found_bucket" ]; then
+    bucket="gs://$found_bucket"
+    echo "[감지] 동일 리전($region) 기존 버킷 발견: $bucket"
+  else
+    bucket="gs://${project}-${region}"
+    echo "[제안] 동일 리전($region) 기존 버킷이 없어 기본 이름을 제안합니다: $bucket (01장 1-2절에서 생성)"
+  fi
+fi
+
+if [[ ! "$project" =~ ^[A-Za-z0-9.:-]+$ ]]; then
+  echo "오류: PROJECT_ID('$project') 형식이 올바르지 않습니다." >&2
+  exit 1
+fi
+if [[ ! "$region" =~ ^[a-z0-9-]+$ ]]; then
+  echo "오류: REGION('$region') 형식이 올바르지 않습니다." >&2
+  exit 1
+fi
+if [[ ! "$bucket" =~ ^gs://[a-z0-9._-]+$ ]]; then
+  echo "오류: BUCKET('$bucket') 형식이 올바르지 않습니다(소문자·숫자·점·밑줄·하이픈, 'gs://' 접두사)." >&2
+  exit 1
+fi
+
+mkdir -p "$(dirname "$out_path")"
+python3 - "$ROOT_DIR/.env.example" "$out_path" "$project" "$region" "$bucket" <<'PY'
+import sys
+
+tpl_path, out_path, project, region, bucket = sys.argv[1:6]
+lines = open(tpl_path, encoding="utf-8").read().splitlines(keepends=True)
+repl = {
+    "PROJECT_ID=": f'PROJECT_ID="{project}"\n',
+    "REGION=": f'REGION="{region}"\n',
+    "BUCKET=": f'BUCKET="{bucket}"\n',
+}
+out = []
+for line in lines:
+    replaced = False
+    for prefix, val in repl.items():
+        if line.startswith(prefix):
+            out.append(val)
+            replaced = True
+            break
+    if not replaced:
+        out.append(line)
+
+with open(out_path, "w", encoding="utf-8") as f:
+    f.writelines(out)
+PY
+
+echo
+echo "[완료] $out_path 생성 완료:"
+echo "  PROJECT_ID=$project"
+echo "  REGION=$region (ZONE=${region}-b, RACE_ZONES=${region}-a,${region}-b)"
+echo "  BUCKET=$bucket"
+echo "필요하면 $out_path 파일을 열어 값을 수정한 뒤 'bin/check-env'로 점검하세요."

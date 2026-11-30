@@ -2,28 +2,32 @@
 
 TPU를 켜기 전에 로컬 `.env` 설정, `gcloud` 경로·로그인 상태, zone별 진짜 쿼터, 그리고 모델과 결과를 담아 둘 동일 리전 비공개 버킷을 먼저 준비합니다. 이 장의 모든 과정은 **클라우드 과금 $0**(빈 버킷 기준)입니다.
 
-> **사전 조건**: 이 장의 모든 명령은 로컬에 `gcloud CLI`가 설치되어 있고 `gcloud auth login`으로 GCP 계정에 로그인된 상태를 전제로 합니다. 아직 확인하지 않았다면 `0-0` 절의 `gcloud --version` / `gcloud auth list` / `gcloud projects list`를 먼저 실행하세요.
+> **사전 조건**: 로컬에 `gcloud CLI`가 설치되어 있고 `gcloud auth login`으로 로그인된 상태여야 합니다. 아직 웹에서 GCP 프로젝트를 만들지 않았다면 [Google Cloud 프로젝트 생성 공식 가이드](https://cloud.google.com/resource-manager/docs/creating-managing-projects)를 따라 프로젝트를 1개 만들고 [결제 콘솔](https://console.cloud.google.com/billing)에서 결제를 연결해 두세요. 프로젝트 생성과 로그인만 되어 있으면 아래 `bin/init-env`가 나머지를 자동으로 잡아 줍니다(`0-0` 절의 `gcloud --version` / `gcloud auth list` / `gcloud projects list`로 확인 가능).
 
 ---
 
-## 1-1. 로컬 `.env` 파일 만들기
+## 1-1. 로컬 `.env` 파일 만들기 (자동 생성 후 필요 시 수정)
 
 공개 저장소에 내 프로젝트 ID나 버킷 이름을 실수로 커밋하지 않도록 모든 개인 설정은 `.env` 파일에만 적어 둡니다(`.gitignore`에 의해 Git 추적에서 자동 제외됨).
 
-```bash
-cp .env.example .env
-```
-
-`.env`를 열어 아래 필수 항목을 내 환경에 맞게 수정합니다:
+`gcloud`가 이미 로그인되어 있다면 아래 한 줄로 현재 계정·프로젝트·동일 리전 버킷을 조회해 `.env`를 자동으로 채울 수 있습니다(이미 `.env`가 있으면 덮어쓰지 않으며, 비용은 **$0**입니다):
 
 ```bash
-PROJECT_ID="my-tpu-project"           # GCP 프로젝트 ID
-REGION="us-east5"                     # TPU를 사용할 리전 (데이터센터 권역, v6e 추천: us-east5)
-ZONE="us-east5-b"                     # 단일 요청 기본 zone (리전 내 물리 구역)
-RACE_ZONES="us-east5-a,us-east5-b"    # 동시 요청(tpu-race)에 사용할 zone 목록
-BUCKET="gs://my-tpu-project-us-east5" # 같은 리전에 만들 비공개 버킷 이름 (전 세계 고유해야 함)
+bin/init-env
 ```
 
+자동 생성된 `.env`의 핵심 항목은 다음과 같으며, **다른 프로젝트·리전·버킷을 쓰고 싶을 때만 `.env`를 열어 해당 값을 수정**하면 됩니다(`ZONE`과 `RACE_ZONES`는 `REGION`에 맞춰 자동 연동됩니다):
+
+```bash
+PROJECT_ID="my-tpu-project"           # gcloud 기본 프로젝트에서 자동 감지
+REGION="us-east5"                     # TPU 권장 리전 (v6e 추천: us-east5)
+ZONE="${REGION}-b"                    # 단일 요청 기본 zone (REGION 변경 시 자동 연동)
+RACE_ZONES="${REGION}-a,${REGION}-b"  # 동시 요청(tpu-race)에 사용할 zone 목록
+BUCKET="gs://my-tpu-project-us-east5" # 동일 리전 기존 버킷 감지 또는 기본 이름 제안
+```
+
+> **수동으로 직접 만들거나 옵션을 넘기려면**: `bin/init-env --project <ID> --region <리전> --bucket gs://<버킷>`처럼 옵션으로 지정하거나 `cp .env.example .env` 후 직접 편집할 수 있습니다.
+>
 > **주의 — `gcloud` 중복 설치 피하기**: 터미널에서 `which gcloud`가 비어 있다고 바로 SDK를 새로 깔지 마세요. `~/.local/google-cloud-sdk/bin/gcloud`, `~/google-cloud-sdk/bin/gcloud`, `/opt/google-cloud-sdk/bin/gcloud` 등에 이미 설치·로그인되어 있는 경우가 많습니다. `config/env.sh`는 이 경로들을 자동으로 찾아 연결합니다.
 
 ---

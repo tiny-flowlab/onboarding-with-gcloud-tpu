@@ -25,7 +25,7 @@ gcloud projects list
 ```
 
 - **`gcloud`가 아예 없다면**: [Google Cloud CLI 공식 설치 가이드](https://cloud.google.com/sdk/docs/install)를 따라 OS에 맞게 설치한 뒤 `gcloud auth login`으로 로그인합니다.
-- **프로젝트가 비어 있거나 결제가 안 붙어 있다면**: GCP 콘솔에서 프로젝트를 1개 만들고, `결제(Billing)` 메뉴에서 크레딧 또는 결제 계정을 연결해야 이후 TPU/버킷 API를 켤 수 있습니다. *(같은 프로젝트 안에 만든 GCS 버킷은 TPU VM의 기본 서비스 계정이 `--scopes=cloud-platform`으로 바로 접근할 수 있습니다.)*
+- **프로젝트가 비어 있거나 결제가 안 붙어 있다면**: 웹 콘솔에서 [Google Cloud 프로젝트 생성 공식 가이드](https://cloud.google.com/resource-manager/docs/creating-managing-projects)를 따라 프로젝트를 1개 만들고, [Google Cloud 결제 콘솔](https://console.cloud.google.com/billing)에서 크레딧 또는 결제 계정을 연결해 두면 됩니다. 여기까지만 웹에서 끝내고 `gcloud auth login`을 해 두면 다음 장의 `bin/init-env`가 `.env`를 자동으로 채워 줍니다. *(같은 프로젝트 안에 만든 GCS 버킷은 TPU VM의 기본 서비스 계정이 `--scopes=cloud-platform`으로 바로 접근할 수 있습니다.)*
 - **로컬 기본 도구 확인**: `git --version`, `python3 --version`, `curl --version`이 모두 동작하고, 이 저장소를 `git clone`해 `onboarding-with-gcloud-tpu` 폴더 안에 들어와 있으면 준비 완료입니다.
 
 > **Antigravity(`agy`) 없이 터미널로만 진행하시나요?**

@@ -86,7 +86,7 @@ require_env() {
     return 1
   fi
   if [ -z "$PROJECT" ] || [ "$PROJECT" = "your-gcp-project-id" ]; then
-    echo "오류: PROJECT_ID가 설정되지 않았습니다. 'cp .env.example .env' 후 실제 GCP 프로젝트 ID를 입력하세요." >&2
+    echo "오류: PROJECT_ID가 설정되지 않았습니다. 'bin/init-env'로 자동 생성하거나 'cp .env.example .env' 후 실제 GCP 프로젝트 ID를 입력하세요." >&2
     return 1
   fi
   if [ -z "$BUCKET" ] || [ "$BUCKET" = "gs://your-private-tpu-bucket" ]; then

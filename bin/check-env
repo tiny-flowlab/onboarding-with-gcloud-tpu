@@ -10,7 +10,7 @@ trap 'rm -f "$tmp_bucket_json"' EXIT
 echo "== 1. 로컬 설정 파일(.env) 확인 =="
 if [ ! -f "$ROOT_DIR/.env" ]; then
   echo "[실패] $ROOT_DIR/.env 파일이 없습니다."
-  echo "  해결: cp .env.example .env 후 PROJECT_ID와 BUCKET을 설정하세요."
+  echo "  해결: 'bin/init-env'로 gcloud 설정에서 자동 생성하거나 'cp .env.example .env' 후 PROJECT_ID와 BUCKET을 설정하세요."
   exit 1
 fi
 
