@@ -1,5 +1,7 @@
 # onboarding-with-gcloud-tpu — TorchTPU Starter Kit & Hands-On Codelab for Antigravity and gcloud CLI
 
+![TorchTPU Starter Kit — #TorchTPUSprint](assets/banner.jpg)
+
 [![#TorchTPUSprint](https://img.shields.io/badge/%23TorchTPUSprint-4285F4?style=flat&logo=google&logoColor=white)](#english)
 
 > This project was built as part of **#TorchTPUSprint**. We are grateful to Google for supporting us throughout the project.
@@ -68,6 +70,7 @@ If you launched Antigravity, start with a zero-cost inspection prompt like:
 ```text
 onboarding-with-gcloud-tpu/
 ├── AGENTS.md                  # Always-on Antigravity rules (cost gates, 10GB cap, $0 cleanup)
+├── assets/banner.jpg          # README header banner
 ├── .agents/
 │   ├── hooks.json             # Lifecycle hooks (SessionStart · PreToolUse · Stop)
 │   ├── hooks/                 # Cost-confirmation (force_ask) & hazard-blocking (deny) scripts
@@ -181,6 +184,7 @@ Antigravity를 켠 경우 다음처럼 첫 대화를 시작해 보세요:
 ```text
 onboarding-with-gcloud-tpu/
 ├── AGENTS.md                  # Antigravity 상시 운영 규칙 (비용 사전 점검·한국어·0원 정리)
+├── assets/banner.jpg          # README 상단 대표 이미지
 ├── .agents/
 │   ├── hooks.json             # 수명주기 제어 훅 설정 (SessionStart · PreToolUse · Stop)
 │   ├── hooks/                 # 과금 강제 확인(force_ask)·위험 명령 차단(deny) 스크립트
