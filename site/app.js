@@ -281,7 +281,8 @@ async function fetchMarkdown(file, lang) {
   for (const url of candidates) {
     try {
       const res = await fetch(url);
-      if (res.ok) return await res.text();
+      // GitHub 전용 영역(언어 접기 막대·한국어 블록)은 뷰어에서 제외한다
+      if (res.ok) return (await res.text()).replace(/<!-- viewer:hide:start -->[\s\S]*?<!-- viewer:hide:end -->\n?/g, "");
     } catch (_) {}
   }
   throw new Error(UI_TEXT[lang].errMsg(file));
