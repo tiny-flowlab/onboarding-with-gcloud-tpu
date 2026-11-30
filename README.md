@@ -1,6 +1,6 @@
 # onboarding-with-gcloud-tpu — TorchTPU Starter Kit & Hands-On Codelab for Antigravity and gcloud CLI
 
-![TorchTPU Starter Kit — #TorchTPUSprint](assets/banner.jpg)
+![TorchTPU Starter Kit](assets/banner.jpg)
 
 [![#TorchTPUSprint](https://img.shields.io/badge/%23TorchTPUSprint-4285F4?style=flat&logo=google&logoColor=white)](#english)
 
