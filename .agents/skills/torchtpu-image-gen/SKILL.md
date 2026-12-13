@@ -13,15 +13,16 @@ description: >-
 Follow `tpu-lifecycle` for provisioning, teardown, and safety rules. This runbook focuses on running and accelerating Diffusers models with **pure PyTorch + TorchTPU (`torch_tpu`)**. Always respond in the user's language (English by default; Korean if the user writes in Korean).
 
 ## 1. Choosing an Execution Path
-| Path | Env (`tpu-up` flag) | Best For | Reference Speed (`v6e-1`, ~1024px) |
+| Path | Env (`tpu-up` flag) | Best For | Reference Speed (`v6e-1`, ~1024px, `torch-tpu 0.3.0`) |
 |---|---|---|---|
-| **Primary: TorchTPU + Diffusers** | `--diffusers` (`~/venv`) | Running standard PyTorch/Diffusers code on TPU and batch generation | `Qwen-Image 2.1` (1024×1536): eager 31.0s → **fuse 15.5s / compile 14.6s** |
+| **Primary: TorchTPU + Diffusers** | `--diffusers` (`~/venv`) | Running standard PyTorch/Diffusers code on TPU and batch generation | `Qwen-Image 2.1` (1024×1536): eager 30.1s → **fuse 16.6s / compile 14.7s** (`float32` VAE cold decode `3.44s`); `MOSS-Image-SFT` (1024×1024): **compile 14.2s** |
 | Alt A: MaxDiffusion (JAX) | `--maxdiffusion` (`~/venv-md`) | Peak speed on officially supported models (`FLUX.2-klein`) | `FLUX.2-klein 4B` (1024×1024): **0.55s/img** (limited Korean text rendering) |
 | Alt B: torchax (PyTorch→JAX) | `--torchax` (`~/venv-tx`) | Maximum JAX JIT speed for models unsupported by MaxDiffusion | `Qwen-Image 2.1` (1024×1024): **7.95s/img** (requires pinned versions & patches) |
 
 ## 2. $0 Pre-Flight Checks (Before Provisioning)
 1. **Check HBM budget**:
-   - `v6e-1` has 32 GB HBM. Pipelines exceeding 32 GB—such as `Qwen/Qwen-Image-2.1` (~33 GB total plus ~31 GB peak during VAE decode)—must use **staged execution** (`encode` → `latent` → fresh-process `decode`). (`enable_model_cpu_offload()` also works, but is much slower at 52–69s/img.)
+   - `v6e-1` has 32 GB HBM. Pipelines exceeding ~27–32 GB—such as `Qwen/Qwen-Image-2.1` (~33 GB total plus ~32 GB peak during `float32` VAE decode) and `OpenMOSS-Team/MOSS-Image-SFT` (~27.2 GB total)—must use **staged execution** (`encode` → `latent` → fresh-process `decode`). (`enable_model_cpu_offload()` also works, but is much slower at 52–69s/img.)
+   - For `OpenMOSS-Team/MOSS-Image-SFT`, use `bench/moss-image-torchtpu.py` and `bench/moss-image-modes.sh` (compiles the 42 `transformer.layers` blocks individually with `fullgraph=True`; `Qwen3_5Model` text encoding runs natively on `torch-tpu 0.3.0` at ~2.1s).
 2. **CPU `--tiny` smoke test (mandatory after code/compile edits)**:
    - Before provisioning a TPU, run with `COMPILE_BACKEND=eager` and `--tiny` on CPU to catch graph-break or tracing bugs (e.g., `.tolist()` or timer hook interference).
 3. **Exclude duplicate weights**:

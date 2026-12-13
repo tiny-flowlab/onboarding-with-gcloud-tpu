@@ -8,16 +8,19 @@ In this chapter, you serve an OpenAI-compatible endpoint with `vllm serve` using
 
 ---
 
-## 5-1. Watch Out for the `vllm-torchtpu` `0.0.0` Placeholder Trap
+## 5-1. Watch Out for `vllm-torchtpu` `0.0.0` & Dependency Traps
 
-In [`bootstrap/setup.sh`](../bootstrap/setup.sh), the `--vllm` mode enforces a minimum version constraint:
+In [`bootstrap/setup.sh`](../bootstrap/setup.sh), the `--vllm` mode enforces `--index-strategy unsafe-best-match` and a minimum version constraint:
 
 ```bash
-uv pip install torch_tpu huggingface_hub transformers accelerate "vllm-torchtpu>=0.29" \
+uv pip install --index-strategy unsafe-best-match \
+  torch_tpu huggingface_hub transformers accelerate "vllm-torchtpu>=0.34" \
   --extra-index-url https://download.pytorch.org/whl/cpu
 ```
 
-- **Why this matters**: PyPI hosts an empty `0.0.0` placeholder build of `vllm-torchtpu` with no dependencies. Without `>=0.29`, a `torch` version conflict causes the resolver to silently install `0.0.0` and report success. That is why `bootstrap/setup.sh` verifies `vllm-torchtpu != "0.0.0"` and `bin/tpu-race` prints `vllm.__version__` right after setup.
+- **`0.0.0` placeholder trap**: PyPI hosts an empty `0.0.0` placeholder build of `vllm-torchtpu` with no dependencies. Without a lower bound, a `torch` version conflict causes the resolver to silently install `0.0.0` and report success. `bootstrap/setup.sh` verifies `vllm-torchtpu != "0.0.0"` right after setup.
+- **`requests==2.28.1` shadowing trap**: The PyTorch CPU index hosts legacy `requests==2.28.1`, which hides newer PyPI `requests>=2.33.0` needed by `vllm-torchtpu>=0.32` unless `--index-strategy unsafe-best-match` is passed.
+- **Runtime layer note (`torch-tpu` pin)**: `vllm-torchtpu-core==0.34.0` currently pins `torch==2.13.0+cpu`, `torch-tpu==0.2.0`, and `libtpu==0.0.50` in PyPI metadata. Keep `--vllm` and `--diffusers` (`torch-tpu 0.3.0`) in separate VMs or venvs.
 
 ---
 
@@ -99,12 +102,23 @@ ZONE="$ZONE" bin/tpu-down "$TPU"
 
 ---
 
-## 5-4. Architecture-Dependent Impact of FP8 KV Cache
+## 5-4. Architecture-Dependent Impact of FP8 KV Cache & `v0.34.0` Gains
 
 Whenever testing serving recipes or flags, **always benchmark the `base` configuration on the same VM** ([`bench/vllm-recipe.sh`](../bench/vllm-recipe.sh)). Results on `v6e-4` differ sharply by model architecture:
 
-- **`google/gemma-4-31B-it`**: `--kv-cache-dtype=fp8` **doubles KV token capacity (56,221 → 112,484)**, boosts concurrency-64 throughput by **+27%**, and cuts mean TTFT in half (`4.0s → 1.9s`).
-- **`Qwen/Qwen3.8-27B`**: Because of its hybrid linear-attention architecture (Gated DeltaNet), KV slot sizing is bounded by linear state size—FP8 KV yields no speedup, and `base` achieves the highest throughput (~1,974 output tok/s at concurrency 64).
+- **`google/gemma-4-31B-it`**: `--kv-cache-dtype=fp8` **doubles KV token capacity (56,221 → 112,484)**, boosts concurrency-64 throughput by **+27%** (and up to **1,578.62 tok/s** on `vllm-torchtpu 0.34.0`), and cuts mean TTFT roughly in half.
+- **`Qwen/Qwen3.8-27B`**: Because of its hybrid linear-attention architecture (Gated DeltaNet), KV slot sizing is bounded by linear state size—FP8 KV yields no speedup, and `auto` (`base`) achieves the highest throughput (**2,034.67 output tok/s** at concurrency 64 on `v0.34.0`).
+
+### Verified `vllm-torchtpu 0.29.0 → 0.34.0` Performance & Tail-Latency Gains (`Failed requests: 0`)
+
+| Model / Topology | Metric | `v0.29.0` | **`v0.34.0`** | Change |
+|---|---|---:|---:|---|
+| **`Qwen/Qwen3-0.6B`** (`v6e-1`, `TP=1`, `bf16`) | `c=32` output throughput | `2,146.09 tok/s` | **`4,341.38 tok/s`** | **`2.02× (+102.3%)`** |
+| | `c=1` / `c=32` P99 TTFT | `2,972 ms` / `7,151 ms` | **`98.6 ms`** / **`362.6 ms`** | **`-96.7%` / `-94.9%`** |
+| **`google/gemma-4-31B-it`** (`v6e-4`, `TP=4`, `fp8` KV) | `c=32` / `c=64` output throughput | `805.76` / `1,054.56 tok/s` | **`1,159.61`** / **`1,578.62 tok/s`** | **`+43.9%` / `+49.7%`** |
+| | `c=1` P99 TTFT / `c=64` P99 TPOT | `2,443 ms` / `66.14 ms` | **`234.4 ms`** / **`39.17 ms`** | **`-90.4%` / `-40.8%`** |
+| **`Qwen/Qwen3.8-27B`** (`v6e-4`, `TP=4`, `auto` KV) | `c=32` / `c=64` output throughput | `1,135.56` / `1,838.80 tok/s` | **`1,420.12`** / **`2,034.67 tok/s`** | **`+25.1%` / `+10.7%`** |
+| | `c=1` / `c=32` P99 TTFT | `2,415 ms` / `6,430 ms` | **`157.0 ms`** / **`1,620 ms`** | **`-93.5%` / `-74.8%`** |
 
 ---
 

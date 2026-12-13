@@ -28,7 +28,7 @@ wait_limit_min=${WAIT_TIMEOUT_MIN:-60}
 REQ_NAMES=()
 REQ_ZONES=()
 IFS=',' read -r -a _zone_arr <<< "$zones"
-for idx in ${!_zone_arr[@]+"${!_zone_arr[@]}"}; do
+for ((idx=0; idx<${#_zone_arr[@]}; idx++)); do
   z="${_zone_arr[$idx]// /}"
   [ -n "$z" ] || continue
   suf="${z##*-}"
@@ -57,7 +57,7 @@ win_zone=""
 pruned=0
 
 cleanup_submitted_requests() {
-  for i in ${!SUB_NAMES[@]+"${!SUB_NAMES[@]}"}; do
+  for ((i=0; i<${#SUB_NAMES[@]}; i++)); do
     gc compute tpus queued-resources delete "${SUB_NAMES[$i]}" --zone "${SUB_ZONES[$i]}" --force --quiet >/dev/null 2>&1 || true
   done
 }
@@ -76,7 +76,7 @@ cleanup_on_setup_abort() {
   echo >&2
   if [ "${pruned:-0}" -eq 0 ]; then
     echo "초기 정리 중 중단 신호 수신. 남은 경쟁 대기열 요청을 정리합니다." >&2
-    for i in ${!SUB_NAMES[@]+"${!SUB_NAMES[@]}"}; do
+    for ((i=0; i<${#SUB_NAMES[@]}; i++)); do
       n="${SUB_NAMES[$i]}"
       z="${SUB_ZONES[$i]}"
       [ "$n" = "${win:-}" ] && continue

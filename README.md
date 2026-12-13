@@ -22,6 +22,18 @@ This repository provides two things side by side:
 
 ---
 
+## What's New in v1.1.0 (Dec 2026)
+
+Upgraded and re-verified on `v6e-1` and `v6e-4` against the November 2026 baseline (`v1.0.0`) — see [CHANGELOG.md](CHANGELOG.md) for full release notes:
+
+| Stack / Layer | Key Changes & Verified Improvements vs. `v1.0.0` |
+|---|---|
+| **`torch-tpu 0.3.0`** (`libtpu 0.0.54`, `torch 2.15.0+cpu`) | • **Transformers (`Qwen3-0.6B`, `v6e-1`)**: `strict eager` steady speed **+42.6%** (`1.91s → 1.34s`); `DEFER_AND_FUSE=1` compile **-28.3%** (`17.93s → 12.86s`), steady **+8.2%** (`40.82 tok/s`).<br>• **Diffusers (`Qwen-Image-2.1`, 1024×1536, `v6e-1`)**: text encode **-38.6%** (`11.74s → 7.21s`); `float32` VAE first-image decode **3.34× faster** (`11.50s → 3.44s`, `0.54s/img` steady); `compile` steady `14.67s/img`.<br>• **New Diffusers Model — `OpenMOSS-Team/MOSS-Image-SFT` (`Apache 2.0`, 1024×1024, `v6e-1`)**: `Qwen3_5Model` text encoder runs natively on TPU (`2.09s`); `compile` across 42 DiT blocks achieves **`14.19s/img` (`254 img/hr`)**; `fuse` cold compile **-40.5%** (`316s → 188.07s`). |
+| **`vllm-torchtpu 0.34.0`** *(pins `torch-tpu==0.2.0` / `libtpu==0.0.50`)* | • **`Qwen3-0.6B` (`v6e-1`, `c=32`)**: **2.02× (+102.3%)** output throughput (`2,146 → 4,341 tok/s`); P99 TTFT **-94.9% ~ -96.7%**.<br>• **`Gemma 4 31B` (`v6e-4`, `fp8` KV, `c=64`)**: **+49.7%** throughput (`1,055 → 1,579 tok/s`, **-33.2%** cost/1M tok); `c=1` P99 TTFT **-90.4%**.<br>• **`Qwen3.8-27B` (`v6e-4`, `auto` KV, `c=32/64`)**: **+25.1% / +10.7%** (`2,035 tok/s` at `c=64`); `c=1` P99 TTFT **-93.5%**. |
+| **Bootstrap & Race Fixes** | • `bootstrap/setup.sh`: added `--index-strategy unsafe-best-match` (fixes PyTorch CPU index `requests==2.28.1` shadowing) and raised minimum to `vllm-torchtpu>=0.34`.<br>• `bin/tpu-race`: fixed Bash array index iteration across submission & abort cleanup loops. |
+
+---
+
 ## Three Core Operating Principles
 
 | Principle | How It Works |
@@ -113,7 +125,7 @@ Continue to the **[Codelab Table of Contents (codelab/README.md)](codelab/README
 
 ## Verification Baseline & Billing Notice
 
-- **Verification baseline**: Package versions (`diffusers==0.42.1`, `vllm-torchtpu>=0.29`, `torchax==0.0.13`) and reference hourly rates (`v6e-1` ~$2.7/hr, `v6e-4` ~$10.8/hr) were verified in **`us-east5` as of November 2026**. Actual pricing varies by region, Spot availability, and GCP billing terms—check [Google Cloud TPU Pricing](https://cloud.google.com/tpu/pricing) for current rates.
+- **Verification baseline**: Package versions (`torch-tpu==0.3.0`, `libtpu==0.0.54`, `diffusers==0.42.1`, `vllm-torchtpu>=0.34`, `torchax==0.0.13`) and reference hourly rates (`v6e-1` ~$2.7/hr, `v6e-4` ~$10.8/hr) were verified in **`us-east5` as of December 2026**. Actual pricing varies by region, Spot availability, and GCP billing terms—check [Google Cloud TPU Pricing](https://cloud.google.com/tpu/pricing) for current rates.
 - **Billing responsibility**: You are solely responsible for creating, maintaining, and deleting all cloud resources (TPUs, Compute Engine VMs, disks, GCS storage, and networking) under your GCP account. Always verify `CLEAN` with `bin/check-clean` when finished.
 
 ---
@@ -133,6 +145,18 @@ Licensed under the [Apache License 2.0](LICENSE).
 이 저장소는 두 가지를 함께 담고 있습니다:
 1. **바로 실행 가능한 Antigravity 제어 환경 & 운영 스크립트** (`AGENTS.md`, `.agents/skills/`, `.agents/hooks.json`, `bin/*`, `bootstrap/*`, `bench/*`)
 2. **단계별 실습 코드랩** ([codelab/ko/README.md](codelab/ko/README.md) — `gcloud` 원본 명령 + 저장소 스크립트 + Antigravity 요청 예시 3단 구성)
+
+---
+
+## v1.1.0 주요 업데이트 (2026-12)
+
+2026년 11월 기준선(`v1.0.0`) 대비 최신 버전을 `v6e-1` · `v6e-4`에서 재검증해 반영했습니다(상세 내역: [CHANGELOG.md](CHANGELOG.md)):
+
+| 레이어 / 항목 | 주요 변경 및 `v1.0.0` 대비 실측 개선 |
+|---|---|
+| **`torch-tpu 0.3.0`** (`libtpu 0.0.54`, `torch 2.15.0+cpu`) | • **Transformers (`Qwen3-0.6B`, `v6e-1`)**: `strict eager` 안정 속도 **+42.6%** (`1.91초 → 1.34초`); `DEFER_AND_FUSE=1` 1회차 컴파일 **-28.3%** (`17.93초 → 12.86초`), 안정 **+8.2%** (`40.82 tok/s`).<br>• **Diffusers (`Qwen-Image-2.1`, 1024×1536, `v6e-1`)**: 인코딩 **-38.6%** (`11.74초 → 7.21초`); `float32` VAE 첫 장 디코드 **3.34배 단축** (`11.50초 → 3.44초`, 이후 `0.54초/장`); `compile` 안정 `14.67초/장`.<br>• **신규 Diffusers 모델 — `OpenMOSS-Team/MOSS-Image-SFT` (`Apache 2.0`, 1024×1024, `v6e-1`)**: `Qwen3_5Model` 텍스트 인코더 TPU 무수정 동작(`2.09초`); 42블록 `compile` **`14.19초/장` (`254장/h`)**; `fuse` 콜드 컴파일 **-40.5%** (`316초 → 188.07초`). |
+| **`vllm-torchtpu 0.34.0`** *(현재 `torch-tpu==0.2.0` / `libtpu==0.0.50` 핀)* | • **`Qwen3-0.6B` (`v6e-1`, `c=32`)**: 출력 처리량 **2.02배 (+102.3%)** (`2,146 → 4,341 tok/s`); P99 TTFT **-94.9% ~ -96.7%**.<br>• **`Gemma 4 31B` (`v6e-4`, `fp8` KV, `c=64`)**: 처리량 **+49.7%** (`1,055 → 1,579 tok/s`, 100만 토큰 원가 **-33.2%**); `c=1` P99 TTFT **-90.4%**.<br>• **`Qwen3.8-27B` (`v6e-4`, `auto` KV, `c=32/64`)**: 처리량 **+25.1% / +10.7%** (`c=64` `2,035 tok/s`); `c=1` P99 TTFT **-93.5%**. |
+| **부트스트랩 · 안정성 수정** | • `bootstrap/setup.sh`: PyPI 의존성 가림을 막는 `--index-strategy unsafe-best-match` 추가 및 `vllm-torchtpu>=0.34` 하한 상향.<br>• `bin/tpu-race`: 경쟁 제출 및 중단 정리 구간의 Bash 배열 인덱스 루프 수정. |
 
 ---
 
@@ -226,7 +250,7 @@ onboarding-with-gcloud-tpu/
 
 ## 검증 기준 및 요금 유의사항
 
-- **검증 기준**: 이 코드랩의 패키지 버전(`diffusers==0.42.1`, `vllm-torchtpu>=0.29`, `torchax==0.0.13`)과 시간당 단가(`v6e-1` 약 $2.7/h, `v6e-4` 약 $10.8/h)는 **2026년 11월 `us-east5` 리전** 기준으로 검증되었으며, 실제 청구 단가는 리전·할인(Spot)·GCP 정책에 따라 달라질 수 있습니다. 최신 공식 단가는 [Google Cloud TPU 가격 책정](https://cloud.google.com/tpu/pricing)에서 확인하세요.
+- **검증 기준**: 이 코드랩의 패키지 버전(`torch-tpu==0.3.0`, `libtpu==0.0.54`, `diffusers==0.42.1`, `vllm-torchtpu>=0.34`, `torchax==0.0.13`)과 시간당 단가(`v6e-1` 약 $2.7/h, `v6e-4` 약 $10.8/h)는 **2026년 12월 `us-east5` 리전** 기준으로 검증되었으며, 실제 청구 단가는 리전·할인(Spot)·GCP 정책에 따라 달라질 수 있습니다. 최신 공식 단가는 [Google Cloud TPU 가격 책정](https://cloud.google.com/tpu/pricing)에서 확인하세요.
 - **과금 책임**: 모든 클라우드 자원(TPU, Compute Engine VM, 디스크, GCS 스토리지, 네트워크)의 생성·유지·삭제와 그에 따른 요금 책임은 사용자 계정에 귀속됩니다. 작업 종료 후 반드시 `bin/check-clean`으로 잔여 자원이 `CLEAN`인지 확인하세요.
 
 ---

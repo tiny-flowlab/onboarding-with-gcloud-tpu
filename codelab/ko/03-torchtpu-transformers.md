@@ -14,9 +14,10 @@ TPU VM이 켜졌을 때 `bin/tpu-up`이나 `bin/tpu-setup`은 모든 워커에�
 
 ```bash
 # 중요: --extra-index-url 로 PyTorch CPU 휠 인덱스를 주지 않으면 수 GB짜리 CUDA용 torch가 설치됩니다.
+# --index-strategy unsafe-best-match: CPU 인덱스의 구버전 requests(2.28.1)가 PyPI 최신 버전을 가리는 현상을 막습니다.
 uv venv --python 3.12 ~/venv
 source ~/venv/bin/activate
-uv pip install torch_tpu huggingface_hub transformers accelerate \
+uv pip install --index-strategy unsafe-best-match torch_tpu huggingface_hub transformers accelerate \
   --extra-index-url https://download.pytorch.org/whl/cpu
 ```
 
@@ -84,13 +85,18 @@ ZONE="$ZONE" bin/tpu-ssh "$TPU" \
 
 ### ③ 실전 측정 결과 읽는 법
 
-`v6e-1` 실측 예시(`Qwen/Qwen3-0.6B`, bf16, 20토큰 생성):
+`v6e-1` 실측 결과(`Qwen/Qwen3-0.6B`, bf16, 20토큰 생성):
 - **`method`: `"device_map"`**, **`param_device`: `"tpu:0"`** — `from_pretrained(..., device_map="tpu")`가 코드 수정 없이 그대로 동작합니다.
-- **모델 로드**: 약 `3.2초`
-- **1회차 생성 (`run 1`)**: 약 `5.0초` (처음 보는 텐서 모양을 TPU 명령어로 컴파일하는 시간 포함)
-- **2회차 생성 (`run 2`)**: 약 `2.6초` (컴파일된 그래프를 그대로 재사용)
+- **`torch-tpu 0.2.0` vs `0.3.0` (`libtpu 0.0.54`, `torch 2.15.0+cpu`, `transformers 5.27.1`)**:
 
-> **핵심 교훈**: TPU에서는 **첫 실행 시간만 보고 "느리다"고 판단하면 안 됩니다.** 첫 실행에는 항상 컴파일 비용이 들어 있으므로 반드시 워밍업 이후(2회차 이상)의 안정 속도를 따로 봐야 합니다.
+| 실행 모드 (`device_map="tpu"`) | 버전 | 로드 | 1회차 (`run 1`, 컴파일 포함) | 2회차 (`run 2`, 안정 속도) | 안정 처리량 | 변화 (`run 2`) |
+|---|---|---:|---:|---:|---:|---|
+| **기본 (`strict eager`)** | `0.2.0` | `2.5초` | `4.43초` | `1.91초` | `10.47 tok/s` | 기준 |
+| **기본 (`strict eager`)** | **`0.3.0`** | `3.4초` | **`3.30초`** (`-25.5%`) | **`1.34초`** (`-29.8%`) | **`14.93 tok/s`** | **`+42.6%`** |
+| **융합 (`DEFER_AND_FUSE=1`)** | `0.2.0` | `2.2초` | `17.93초` | `0.53초` | `37.74 tok/s` | 기준 |
+| **융합 (`DEFER_AND_FUSE=1`)** | **`0.3.0`** | `2.4초` | **`12.86초`** (`-28.3%`) | **`0.49초`** (`-7.5%`) | **`40.82 tok/s`** | **`+8.2%`** |
+
+> **핵심 교훈**: TPU에서는 **첫 실행 시간만 보고 "느리다"고 판단하면 안 됩니다.** 첫 실행에는 항상 컴파일 비용이 들어 있으므로 반드시 워밍업 이후(2회차 이상)의 안정 속도를 따로 봐야 합니다. `torch-tpu 0.3.0` 업그레이드만으로 `strict eager` 안정 속도가 **+42.6%** 빨라지고 `DEFER_AND_FUSE=1` 1회차 컴파일 시간이 **28.3%** 단축되었습니다.
 
 ### ④ 다음 장으로 넘어가기 전 정리 또는 재사용
 

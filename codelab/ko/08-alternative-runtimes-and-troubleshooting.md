@@ -44,6 +44,8 @@ GCP 쿼터 대기열이 막혀 있거나 간단한 8칩 단위(`v5litepod-8`) �
 | 증상 / 오류 | 원인 | 해결 방법 |
 |---|---|---|
 | `device_map="tpu"` 실행 시 `ValueError` / `ImportError` | 구버전 또는 수동 설치 환경에 `accelerate`가 빠져 있거나 버전이 맞지 않음 | `uv pip install accelerate` 추가 또는 단일 칩(`v6e-1`)에서는 `.to("tpu")` 직접 사용 |
+| `vllm-torchtpu>=0.34` 의존성 해결 실패 또는 `0.0.0` 설치 | PyTorch CPU 인덱스의 구버전 `requests==2.28.1`이 최신 PyPI `requests`를 가림 | `uv pip install`에 `--index-strategy unsafe-best-match` 전달 (`bootstrap/setup.sh` 반영됨) |
+| `vllm-torchtpu 0.34.0` 설치 시 `torch-tpu==0.2.0`이 깔리는 현상 | `vllm-torchtpu-core==0.34.0`의 PyPI 의존성이 `torch==2.13.0`, `torch_tpu==0.2.0`, `libtpu==0.0.50`으로 고정됨 | 정상 동작이며, 순수 `torch-tpu 0.3.0` (`--diffusers`/기본)과 `--vllm`은 별도 venv/VM으로 분리 사용 |
 | `403 Permission Denied` 또는 Cloud TPU Service Agent 오류 | 프로젝트 내 사용자 IAM 권한(`roles/tpu.admin`, `roles/storage.admin`) 또는 TPU 서비스 에이전트 미생성 | `01`장 IAM 체크리스트 확인 및 `gcloud beta services identity create --service=tpu.googleapis.com --project="$PROJECT"` 1회 실행 |
 | GCE `Flex-start` VM 설치 중 디스크 부족 | TPU Ubuntu 이미지(`ubuntu-accel-2204-amd64-tpu-v5e-v5p-v6e`)의 기본 부트 디스크 크기가 **10GB** | 생성 시 반드시 `--boot-disk-size=120GB` 이상 지정 |
 | `v6e-4` vLLM 컴파일 중 `[Errno 28] No space left on device` | 97GB 부트 디스크에 대형 모델(50~60GB) + 이전 모델용 `~/.cache/vllm`(20GB+)이 누적 | `df -h ~`로 확인 후 이전 모델의 `~/.cache/vllm/torch_compile_cache`를 정리하고 재실행 |

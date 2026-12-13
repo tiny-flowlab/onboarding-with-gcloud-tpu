@@ -34,7 +34,9 @@ Best for small models and single-chip verification (uses the default `bootstrap/
 4. Compare the first generation pass (includes XLA compilation) against the second pass (cached steady-state execution).
 
 ## 3. Path B — High-Throughput vLLM-TorchTPU Serving & Benchmarking (`--vllm`)
-1. Provision with `bin/tpu-race <prefix> v6e-4 --vllm` (`tpu-setup` automatically pulls matching compile caches from `$BUCKET`).
+1. Provision with `bin/tpu-race <prefix> v6e-4 --vllm` (`tpu-setup` installs `vllm-torchtpu>=0.34` with `--index-strategy unsafe-best-match` and automatically pulls matching compile caches from `$BUCKET`).
+   - *Layer note*: `vllm-torchtpu-core==0.34.0` currently pins `torch==2.13.0+cpu`, `torch-tpu==0.2.0`, and `libtpu==0.0.50` in PyPI metadata—keep `--vllm` separate from pure `torch-tpu 0.3.0` (`--diffusers`/default) venvs.
+   - Reference `v0.34.0` throughput (`CONCS="1 8 32 64"`, `Failed requests: 0`): `Qwen/Qwen3-0.6B` (`v6e-1`, `c=32`) **4,341 tok/s**; `google/gemma-4-31B-it` (`v6e-4`, `fp8`, `c=64`) **1,579 tok/s**; `Qwen/Qwen3.8-27B` (`v6e-4`, `auto`, `c=64`) **2,035 tok/s**.
 2. **Understand XLA compile caching & KV memory pinning**:
    - Most of a vLLM TPU server's cold start (6–8 min) is spent in XLA compilation.
    - Because the TPU cache key (`compiler_hash`) includes the **allocated KV block count**, tiny run-to-run fluctuations in free HBM invalidate the entire cache.

@@ -44,6 +44,8 @@ When GCP queues are backlogged or you want to test an 8-chip (`v5litepod-8`) scr
 | Symptom / Error | Cause | Fix |
 |---|---|---|
 | `ValueError` / `ImportError` with `device_map="tpu"` | Older/manual environment missing `accelerate` or mismatched version | Add `uv pip install accelerate`, or use `.to("tpu")` directly on single-chip (`v6e-1`) |
+| `vllm-torchtpu>=0.34` fails to resolve or installs `0.0.0` | Legacy `requests==2.28.1` on PyTorch CPU index shadows newer PyPI `requests` | Pass `--index-strategy unsafe-best-match` to `uv pip install` (built into `bootstrap/setup.sh`) |
+| `vllm-torchtpu 0.34.0` installs `torch-tpu==0.2.0` instead of `0.3.0` | `vllm-torchtpu-core==0.34.0` pins `torch==2.13.0`, `torch_tpu==0.2.0`, `libtpu==0.0.50` | Expected behavior; keep `--vllm` and pure `torch-tpu 0.3.0` (`--diffusers`/default) in separate venvs |
 | `403 Permission Denied` or Cloud TPU Service Agent error | Missing IAM roles (`roles/tpu.admin`, `roles/storage.admin`) or uninitialized TPU service agent | Review the Chapter 01 IAM checklist and run `gcloud beta services identity create --service=tpu.googleapis.com --project="$PROJECT"` once |
 | Disk full while setting up GCE `Flex-start` VM | Default boot disk size on `ubuntu-accel-2204-amd64-tpu-v5e-v5p-v6e` is only **10 GB** | Always pass `--boot-disk-size=120GB` or larger when creating the VM |
 | `[Errno 28] No space left on device` during `v6e-4` vLLM compile | 97 GB boot disk filled by 50–60 GB model weights + 20+ GB `~/.cache/vllm` from an earlier model | Check `df -h ~`, prune old model entries under `~/.cache/vllm/torch_compile_cache`, and retry |

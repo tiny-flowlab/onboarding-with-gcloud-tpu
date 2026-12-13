@@ -8,16 +8,19 @@
 
 ---
 
-## 5-1. `vllm-torchtpu` 설치 시 꼭 알아야 할 함정 (`0.0.0` 버전 주의)
+## 5-1. `vllm-torchtpu` 설치 시 꼭 알아야 할 함정 (`0.0.0` 및 의존성 핀 주의)
 
-[`bootstrap/setup.sh`](../../bootstrap/setup.sh)에서 `--vllm` 모드는 다음과 같이 하한 버전을 명시해 설치합니다:
+[`bootstrap/setup.sh`](../../bootstrap/setup.sh)에서 `--vllm` 모드는 `--index-strategy unsafe-best-match`와 하한 버전을 함께 명시해 설치합니다:
 
 ```bash
-uv pip install torch_tpu huggingface_hub transformers accelerate "vllm-torchtpu>=0.29" \
+uv pip install --index-strategy unsafe-best-match \
+  torch_tpu huggingface_hub transformers accelerate "vllm-torchtpu>=0.34" \
   --extra-index-url https://download.pytorch.org/whl/cpu
 ```
 
-- **이유**: PyPI의 `vllm-torchtpu`에는 의존성이 비어 있는 `0.0.0` 자리표시(placeholder) 버전이 존재합니다. 버전 하한(`>=0.29`) 없이 설치하면 `torch` 버전 충돌이 났을 때 패키지 리졸버가 조용히 `0.0.0`을 깔아 버리고 설치 성공으로 끝납니다. `bin/tpu-race`가 설치 직후 `vllm.__version__`을 출력해 확인하는 이유입니다.
+- **`0.0.0` 자리표시 함정**: PyPI의 `vllm-torchtpu`에는 의존성이 비어 있는 `0.0.0` 자리표시(placeholder) 버전이 존재합니다. 하한 없이 설치하면 `torch` 버전 충돌 시 리졸버가 조용히 `0.0.0`을 깔고 성공으로 끝납니다. `bootstrap/setup.sh`가 설치 직후 `vllm-torchtpu != "0.0.0"`을 검사하는 이유입니다.
+- **`requests==2.28.1` 가림 함정**: PyTorch CPU 인덱스에 구버전 `requests==2.28.1`이 있어 `--index-strategy unsafe-best-match` 없이는 `vllm-torchtpu>=0.32`가 요구하는 최신 PyPI `requests`를 찾지 못해 탈락합니다.
+- **런타임 레이어 구분 (`torch-tpu` 핀)**: `vllm-torchtpu-core==0.34.0`은 PyPI 메타데이터에서 `torch==2.13.0+cpu`, `torch-tpu==0.2.0`, `libtpu==0.0.50`을 고정(pin)하고 있습니다. 순수 `torch-tpu 0.3.0` (`--diffusers`/기본)과 `--vllm`은 별도 VM 또는 가상환경으로 분리해 사용하세요.
 
 ---
 
@@ -99,12 +102,23 @@ ZONE="$ZONE" bin/tpu-down "$TPU"
 
 ---
 
-## 5-4. 모델 아키텍처에 따른 FP8 KV 캐시 효과 차이 (실측 교훈)
+## 5-4. 모델 아키텍처에 따른 FP8 KV 캐시 효과 및 `v0.34.0` 성능 향상
 
 공식 레시피나 옵션을 적용할 때는 **반드시 같은 VM에서 기본값(`base`)을 함께 측정해([`bench/vllm-recipe.sh`](../../bench/vllm-recipe.sh)) 비교**해야 합니다. 같은 `v6e-4`에서도 모델 구조에 따라 결과가 완전히 달랐습니다:
 
-- **`google/gemma-4-31B-it`**: `--kv-cache-dtype=fp8` 적용 시 KV 수용 토큰이 **2배(56,221 → 112,484)** 로 늘어나고, 동시성 64 처리량이 기본값 대비 **+27% 향상**, 평균 TTFT가 `4.0초 → 1.9초`로 절반 단축되었습니다.
-- **`Qwen/Qwen3.8-27B`**: 하이브리드 선형 어텐션(Gated DeltaNet) 구조라 캐시 슬롯 크기가 선형 상태 크기에 맞춰져 있어 FP8 KV를 켜도 이득이 없었고 기본 설정(`base`, 동시성 64 출력 처리량 약 1,974 tok/s)이 가장 빨랐습니다.
+- **`google/gemma-4-31B-it`**: `--kv-cache-dtype=fp8` 적용 시 KV 수용 토큰이 **2배(56,221 → 112,484)** 로 늘어나고, 동시성 64 처리량이 기본값 대비 **+27% 향상**(`vllm-torchtpu 0.34.0`에서는 최대 **1,578.62 tok/s** 달성)되며 평균 TTFT도 절반 수준으로 줄어듭니다.
+- **`Qwen/Qwen3.8-27B`**: 하이브리드 선형 어텐션(Gated DeltaNet) 구조라 캐시 슬롯 크기가 선형 상태 크기에 맞춰져 있어 FP8 KV를 켜도 이득이 없고 `auto`(`base`)가 가장 빠릅니다(`v0.34.0` 동시성 64 출력 **2,034.67 tok/s**).
+
+### `vllm-torchtpu 0.29.0 → 0.34.0` 실측 처리량 · 꼬리 지연 안정화 비교 (`Failed requests: 0`)
+
+| 모델 / 구성 | 핵심 지표 | `v0.29.0` | **`v0.34.0`** | 변화 |
+|---|---|---:|---:|---|
+| **`Qwen/Qwen3-0.6B`** (`v6e-1`, `TP=1`, `bf16`) | `c=32` 출력 처리량 | `2,146.09 tok/s` | **`4,341.38 tok/s`** | **`2.02배 (+102.3%)`** |
+| | `c=1` / `c=32` P99 TTFT | `2,972 ms` / `7,151 ms` | **`98.6 ms`** / **`362.6 ms`** | **`-96.7%` / `-94.9%`** |
+| **`google/gemma-4-31B-it`** (`v6e-4`, `TP=4`, `fp8` KV) | `c=32` / `c=64` 출력 처리량 | `805.76` / `1,054.56 tok/s` | **`1,159.61`** / **`1,578.62 tok/s`** | **`+43.9%` / `+49.7%`** |
+| | `c=1` P99 TTFT / `c=64` P99 TPOT | `2,443 ms` / `66.14 ms` | **`234.4 ms`** / **`39.17 ms`** | **`-90.4%` / `-40.8%`** |
+| **`Qwen/Qwen3.8-27B`** (`v6e-4`, `TP=4`, `auto` KV) | `c=32` / `c=64` 출력 처리량 | `1,135.56` / `1,838.80 tok/s` | **`1,420.12`** / **`2,034.67 tok/s`** | **`+25.1%` / `+10.7%`** |
+| | `c=1` / `c=32` P99 TTFT | `2,415 ms` / `6,430 ms` | **`157.0 ms`** / **`1,620 ms`** | **`-93.5%` / `-74.8%`** |
 
 ---
 

@@ -47,28 +47,37 @@ if [ "${1:-}" = torchax ]; then
 fi
 
 # extra-index-url이 없으면 CUDA용 torch가 설치된다(TorchTPU README).
+# --index-strategy unsafe-best-match: pytorch CPU 인덱스의 구버전 requests(2.28.1)가
+# PyPI 최신 requests(>=2.33.0)를 가려 vllm-torchtpu>=0.32가 탈락하는 문제를 막는다(2026-12-12).
 pkgs=(torch_tpu huggingface_hub transformers accelerate)
-# vllm-torchtpu에는 의존성 없는 0.0.0 자리표시 버전이 있어, 하한이 없으면 torch 버전 충돌 시 그쪽으로 풀린다(2026-11-02).
-[ "${1:-}" = vllm ] && pkgs+=("vllm-torchtpu>=0.29")
+# vllm-torchtpu에는 0.0.0 자리표시 버전이 있고, 하한으로 0.34 이상(vLLM 0.34 기반)을 고정한다.
+[ "${1:-}" = vllm ] && pkgs+=("vllm-torchtpu>=0.34")
 # diffusers 모드: Qwen-Image 2.1을 TorchTPU로 돌린다(bench/qwen-image-torchtpu.py). torchvision은 같은 설치 명령에 넣어
 # torch_tpu가 고정한 torch와 맞는 버전을 uv가 고르게 한다.
 [ "${1:-}" = diffusers ] && pkgs+=("diffusers==0.42.1" torchvision)
-uv pip install "${pkgs[@]}" --extra-index-url https://download.pytorch.org/whl/cpu
+uv pip install --index-strategy unsafe-best-match "${pkgs[@]}" --extra-index-url https://download.pytorch.org/whl/cpu
 
 mkdir -p ~/out ~/models
 python - "${1:-}" <<'EOF'
+import importlib.metadata as m
 import sys
 import torch
 x = torch.ones((2, 2), device="tpu")
 print("TPU OK:", x.device, (x @ x).cpu().sum().item())
+def pkg_ver(name):
+    try:
+        return m.version(name)
+    except Exception:
+        return "none"
+print("versions:", "torch", torch.__version__, "torch_tpu", pkg_ver("torch-tpu"),
+      "libtpu", pkg_ver("libtpu"), "transformers", pkg_ver("transformers"),
+      "accelerate", pkg_ver("accelerate"))
 if sys.argv[1] == "diffusers":
-    import diffusers, torchvision, transformers, accelerate
-    print("diffusers", diffusers.__version__, "transformers", transformers.__version__, "torch", torch.__version__,
-          "torchvision", torchvision.__version__, "accelerate", accelerate.__version__)
+    import diffusers, torchvision
+    print("diffusers", diffusers.__version__, "torchvision", torchvision.__version__)
 elif sys.argv[1] == "vllm":
-    import importlib.metadata as m
     ver = m.version("vllm-torchtpu")
     if ver == "0.0.0":
         raise RuntimeError("vllm-torchtpu 자리표시 버전(0.0.0)이 설치되었습니다. torch/의존성 충돌을 확인하세요.")
-    print("vllm-torchtpu", ver)
+    print("vllm-torchtpu", ver, "vllm-torchtpu-core", pkg_ver("vllm-torchtpu-core"))
 EOF

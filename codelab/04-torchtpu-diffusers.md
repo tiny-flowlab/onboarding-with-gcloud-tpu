@@ -15,19 +15,22 @@ Hugging Face `diffusers` pipelines run natively on **TorchTPU (`torch_tpu`)** as
 | **1. `pipe.enable_model_cpu_offload()`** | Built-in Diffusers offload (detects `"tpu"` automatically and shuttles modules CPU↔TPU per step) | 52–69s/image | Works with one line of code, but pays heavy transfer overhead on every image |
 | **2. Staged execution (`--mode staged`)** | (1) Encode prompt (`embeds.pt`) and exit → (2) Load only the Transformer to generate latents → (3) Run VAE decode in a fresh process to write PNGs | eager 27–31s → **fuse 15.5s / compile 14.6s** | Cleanly frees HBM between stages; maximum throughput for batching a prompt |
 
-> **High-resolution VAE memory tip**: Decoding 1024×1536 images in `float32` peaks at **32.18 GB HBM**, right on the edge of OOM. [`bench/image-torchtpu-modes.sh`](../bench/image-torchtpu-modes.sh) automatically falls back to `bfloat16` VAE decode if `float32` fails. On TorchTPU, inspect peak HBM with `torch.accelerator.max_memory_allocated()`.
+> **High-resolution VAE memory tip**: Decoding 1024×1536 images in `float32` peaks at **32.1–32.4 GB HBM**, right on the edge of OOM. [`bench/image-torchtpu-modes.sh`](../bench/image-torchtpu-modes.sh) automatically falls back to `bfloat16` VAE decode if `float32` fails. On TorchTPU, inspect peak HBM with `torch.accelerator.max_memory_allocated()`.
 
 ---
 
 ## 4-2. Benchmarking Three TorchTPU Execution Modes (2× Speedup)
 
-TorchTPU's default `strict eager` mode synchronizes after every op—safe for debugging, but slow. Two optimizations double generation speed with minimal changes (`v6e-1`, 1024×1536, 40 steps):
+TorchTPU's default `strict eager` mode synchronizes after every op—safe for debugging, but slow. Two optimizations double generation speed with minimal changes (`v6e-1`, `Qwen/Qwen-Image-2.1`, 1024×1536, 40 steps):
 
-| Mode | Configuration | Image #1 (incl. setup/compile) | Steady-State Speed (Image #2+) | Notes |
+| Mode | Configuration | `0.2.0` (Image #1 / Steady) | **`0.3.0`** (Image #1 / Steady) | Notes |
 |---|---|---|---|---|
-| **`eager`** (default) | Default | ~31.0s | **31.0s/img** | Good for debugging; per-op sync overhead |
-| **`fuse`** | `TORCH_TPU_DEFER_AND_FUSE=1` | 44.0s | **15.46s/img (2.0×)** | Zero code changes; bit-identical latents across VMs |
-| **`compile`** | `compile_repeated_blocks()` (`backend="tpu"`) on Transformer blocks | **26.5s** | **14.62s/img (2.1×)** | Fastest warm-up and highest steady-state throughput |
+| **`eager`** (default) | Default | `45.1s` / `31.02s/img` | `47.4s` / **`30.10s/img`** | Good for debugging; per-op sync overhead |
+| **`fuse`** | `TORCH_TPU_DEFER_AND_FUSE=1` | `43.7s` / `15.44s/img` | `46.6s` / `16.59s/img` | Zero code changes; bit-identical latents across VMs |
+| **`compile`** | `compile_repeated_blocks()` (`backend="tpu"`) on Transformer blocks | `26.5s` / `14.61s/img` | `31.7s` / **`14.67s/img` (2.1×)** | Fastest warm-up and steady-state throughput (~245 img/hr) |
+
+> **What improved in `torch-tpu 0.3.0` (`libtpu 0.0.54`) on `Qwen-Image 2.1`?**
+> While steady-state `compile` DiT generation remained ~`14.67s/img`, **text encoding (`encode`) sped up by -38.6% (`11.74s → 7.21s`)** and **`float32` VAE first-image cold decode dropped 3.34× (`11.50s → 3.44s`, then `0.54s/img`)**.
 
 > **Why compile repeated blocks instead of the whole pipeline?**
 > Applying `torch.compile(fullgraph=True)` across an entire Diffusers model triggers graph breaks from `Tensor.tolist()` inside `pos_embed` and timer hooks (`time.time()`). Compiling only the core repeated Transformer blocks via `compile_repeated_blocks()` avoids graph breaks cleanly.
@@ -101,7 +104,33 @@ ZONE="$ZONE" bin/tpu-down "$TPU"
 
 ---
 
-## 4-4. Comparing JAX Alternatives (`MaxDiffusion`, `torchax`)
+## 4-4. Running `OpenMOSS-Team/MOSS-Image-SFT` (Text Rendering & Custom Pipeline)
+
+`OpenMOSS-Team/MOSS-Image-SFT` (`Apache 2.0`, ~27.2 GB, 5.08B DiT + `Qwen3_5Model` text encoder + `AutoencoderKLFlux2` VAE) is a custom Diffusers pipeline (`pipeline_moss_image.py`) tailored for crisp long-form text rendering. [`bench/moss-image-torchtpu.py`](../bench/moss-image-torchtpu.py) and [`bench/moss-image-modes.sh`](../bench/moss-image-modes.sh) adapt it to staged execution on `v6e-1`:
+
+- **Key implementation notes**:
+  - `Qwen3_5Model` (including Gated DeltaNet `linear_attention`) runs natively on `torch-tpu 0.3.0` (`2.09s` prompt + `0.96s` negative, `20s` wall).
+  - Because `MOSSImageTransformer.forward()` indexes boolean masks dynamically per batch item, `--compile` compiles each of the 42 `transformer.layers` blocks individually with `fullgraph=True`.
+  - `decode` reproduces `AutoencoderKLFlux2`'s BatchNorm denormalization and 2×2 unpatchify in `float32`.
+- **Measured `v6e-1` results (`torch-tpu 0.3.0`, 1024×1024, 50 steps, CFG 3.0)**:
+  - `eager`: `54.94s` first / **`35.11s/img`** steady (`11.80 GB` peak HBM)
+  - `fuse` (`TORCH_TPU_DEFER_AND_FUSE=1`): **`188.07s`** first (**-40.5%** faster cold compile vs. `316s` on `0.2.0`) / `16.74s/img` steady
+  - `compile`: `35.21s` first / **`14.24s/img`** steady (`mass` **`14.19s/img`**, **`~254 img/hr`**, `11.03 GB` peak HBM)
+  - `decode` (`float32`): `5.02s` first / **`0.38s/img`** steady (`15.86 GB` peak HBM, 0 OOMs)
+
+```bash
+ZONE="$ZONE" bin/model-pull "$TPU" OpenMOSS-Team/MOSS-Image-SFT
+source config/env.sh
+gc compute tpus tpu-vm scp \
+  bench/moss-image-torchtpu.py bench/moss-image-modes.sh bench/prompt-moss-bench.txt \
+  "$TPU:~/" --zone="$ZONE"
+ZONE="$ZONE" bin/tpu-ssh "$TPU" \
+  "(W=1024 H=1024 STEPS=50 CMP_SEEDS=3 SEEDS=3 MODES='eager fuse compile' setsid nohup bash ~/moss-image-modes.sh ~/models/OpenMOSS-Team/MOSS-Image-SFT ~/prompt-moss-bench.txt > ~/out/moss-image-modes.log 2>&1 < /dev/null &)"
+```
+
+---
+
+## 4-5. Comparing JAX Alternatives (`MaxDiffusion`, `torchax`)
 
 `bootstrap/setup.sh` also includes two optional JAX stacks *(note: the reference speeds below are at 1024×1024, whereas Section 4-2 used 1024×1536)*:
 
@@ -111,7 +140,7 @@ ZONE="$ZONE" bin/tpu-down "$TPU"
 
 ---
 
-## 4-5. Delegate to Antigravity (`torchtpu-image-gen` Skill)
+## 4-6. Delegate to Antigravity (`torchtpu-image-gen` Skill)
 
 > **Prompt for Antigravity**:
 > `"Run Qwen/Qwen-Image-2.1 at 1024×1536 on a v6e-1 with TorchTPU diffusers. Estimate time and cost first; once I approve, compare eager, fuse, and compile over 3 images each, generate 20 images with the winner, pull only summaries and previews into runs/, and delete the TPU immediately."`

@@ -15,19 +15,22 @@ PyTorch 개발자가 많이 쓰는 Hugging Face `diffusers` 파이프라인도 *
 | **1. `pipe.enable_model_cpu_offload()`** | Diffusers 내장 기능(TorchTPU의 `"tpu"` 가속기를 자동 감지해 모듈을 매번 CPU↔TPU로 왕복) | 52 ~ 69초/장 | 코드 한 줄로 동작 확인 가능하나 매 장 전송 오버헤드 큼 |
 | **2. 단계별 실행 (`--mode staged`)** | ① 프롬프트 인코딩(`embeds.pt` 저장 후 프로세스 종료) → ② Transformer만 올려 잠재값 대량 생성 → ③ 새 프로세스에서 VAE로 일괄 PNG 복원 | eager 27~31초 → **fuse 15.5초 / compile 14.6초** | 메모리를 깨끗하게 비우며 같은 프롬프트 대량 생성 시 최고 효율 |
 
-> **실전 팁 (고해상도 VAE 메모리)**: 1024×1536 해상도를 float32 VAE로 복원할 때 피크 HBM이 **32.18GB**에 달해 아슬아슬하게 성공하거나 OOM이 날 수 있습니다. [`bench/image-torchtpu-modes.sh`](../../bench/image-torchtpu-modes.sh)는 float32 복원이 실패하면 자동으로 `bfloat16` 복원으로 폴백하도록 안전장치가 들어 있습니다. 참고로 TorchTPU에서 피크 메모리 조회는 `torch.accelerator.max_memory_allocated()`를 씁니다.
+> **실전 팁 (고해상도 VAE 메모리)**: 1024×1536 해상도를 float32 VAE로 복원할 때 피크 HBM이 **32.1~32.4GB**에 달해 아슬아슬하게 성공하거나 OOM이 날 수 있습니다. [`bench/image-torchtpu-modes.sh`](../../bench/image-torchtpu-modes.sh)는 float32 복원이 실패하면 자동으로 `bfloat16` 복원으로 폴백하도록 안전장치가 들어 있습니다. 참고로 TorchTPU에서 피크 메모리 조회는 `torch.accelerator.max_memory_allocated()`를 씁니다.
 
 ---
 
 ## 4-2. TorchTPU 실행 모드 3종 비교로 2배 가속하기
 
-TorchTPU 기본 실행(`strict eager`)은 연산마다 즉시 동기화되어 안전하지만 느립니다. 두 가지 가속 옵션을 적용하면 코드 구조를 바꾸지 않고도 속도가 2배 빨라집니다(`v6e-1`, 1024×1536, 40 steps 실측):
+TorchTPU 기본 실행(`strict eager`)은 연산마다 즉시 동기화되어 안전하지만 느립니다. 두 가지 가속 옵션을 적용하면 코드 구조를 바꾸지 않고도 속도가 2배 빨라집니다(`v6e-1`, `Qwen/Qwen-Image-2.1`, 1024×1536, 40 steps 실측):
 
-| 실행 모드 | 설정 방법 | 첫 장 (준비·컴파일 포함) | 2번째 장 이후 안정 속도 | 비고 |
+| 실행 모드 | 설정 방법 | `0.2.0` (첫 장 / 안정 속도) | **`0.3.0`** (첫 장 / 안정 속도) | 비고 |
 |---|---|---|---|---|
-| **`eager`** (기본) | 기본값 | ~31.0초 | **31.0초/장** | 디버깅에 유리하나 연산별 대기 발생 |
-| **`fuse`** | 환경변수 `TORCH_TPU_DEFER_AND_FUSE=1` | 44.0초 | **15.46초/장 (2.0배)** | 코드 수정 0줄, 다른 VM에서도 비트 단위로 동일한 잠재값 재현 |
-| **`compile`** | Transformer 반복 블록 `compile_repeated_blocks()` (`backend="tpu"`) | **26.5초** | **14.62초/장 (2.1배)** | 첫 장 준비도 빠르고 장당 속도 최고 |
+| **`eager`** (기본) | 기본값 | `45.1초` / `31.02초/장` | `47.4초` / **`30.10초/장`** | 디버깅에 유리하나 연산별 대기 발생 |
+| **`fuse`** | 환경변수 `TORCH_TPU_DEFER_AND_FUSE=1` | `43.7초` / `15.44초/장` | `46.6초` / `16.59초/장` | 코드 수정 0줄, 다른 VM에서도 비트 단위로 동일한 잠재값 재현 |
+| **`compile`** | Transformer 반복 블록 `compile_repeated_blocks()` (`backend="tpu"`) | `26.5초` / `14.61초/장` | `31.7초` / **`14.67초/장` (2.1배)** | 첫 장 준비도 빠르고 장당 속도 최고 (시간당 약 245장) |
+
+> **`torch-tpu 0.3.0` (`libtpu 0.0.54`) 개선 포인트 (`Qwen-Image 2.1`)**:
+> `compile` 모드 DiT 안정 속도는 약 `14.67초/장`으로 동등했지만, **텍스트 인코딩(`encode`)이 `-38.6%` (`11.74초 → 7.21초`)** 빨라졌고 **`float32` VAE 첫 장 디코드가 `3.34배` 단축 (`11.50초 → 3.44초`, 이후 `0.54초/장`)** 되었습니다.
 
 > **왜 모델 전체가 아니라 '반복 블록'만 `torch.compile` 하나요?**
 > Diffusers 모델 전체에 `torch.compile(fullgraph=True)`을 걸면 내부 `pos_embed`의 `Tensor.tolist()` 호출이나 시간 측정 훅(`time.time()`) 때문에 그래프 추적이 깨집니다. 반복 실행되는 핵심 Transformer 블록만 컴파일(`compile_repeated_blocks`)하면 그래프 끊김 경고 없이 깔끔하게 가속됩니다.
@@ -101,7 +104,33 @@ ZONE="$ZONE" bin/tpu-down "$TPU"
 
 ---
 
-## 4-4. 참고: JAX 계열 대안 경로(`MaxDiffusion`, `torchax`)와의 비교
+## 4-4. `OpenMOSS-Team/MOSS-Image-SFT` 실행 (텍스트 렌더링·커스텀 파이프라인)
+
+`OpenMOSS-Team/MOSS-Image-SFT` (`Apache 2.0`, 약 27.2GB, 5.08B DiT + `Qwen3_5Model` 텍스트 인코더 + `AutoencoderKLFlux2` VAE)는 장문 텍스트 렌더링에 강한 커스텀 Diffusers 파이프라인(`pipeline_moss_image.py`)입니다. [`bench/moss-image-torchtpu.py`](../../bench/moss-image-torchtpu.py)와 [`bench/moss-image-modes.sh`](../../bench/moss-image-modes.sh)로 `v6e-1`에서 단계별 실행·3모드 비교를 바로 돌릴 수 있습니다:
+
+- **구현 포인트**:
+  - `Qwen3_5Model` (Gated DeltaNet `linear_attention` 포함)이 `torch-tpu 0.3.0`에서 수정 없이 TPU로 동작합니다(`2.09초` 프롬프트 + `0.96초` 네거티브, 벽시계 `20초`).
+  - `MOSSImageTransformer.forward()`에 샘플별 동적 마스크 인덱싱이 있어 `--compile`은 42개 `transformer.layers` 블록 각각에 `fullgraph=True`를 적용합니다.
+  - `decode` 단계는 `AutoencoderKLFlux2`의 BatchNorm 역정규화와 2×2 unpatchify를 `float32`로 처리합니다.
+- **`v6e-1` 실측 결과 (`torch-tpu 0.3.0`, 1024×1024, 50 steps, CFG 3.0)**:
+  - `eager`: 첫 장 `54.94초` / 안정 **`35.11초/장`** (피크 `11.80GB`)
+  - `fuse` (`TORCH_TPU_DEFER_AND_FUSE=1`): 첫 장 **`188.07초`** (`0.2.0` `316초` 대비 **-40.5% 단축**) / 안정 `16.74초/장`
+  - `compile`: 첫 장 `35.21초` / 안정 **`14.24초/장`** (`mass` **`14.19초/장`**, 시간당 약 **254장**, 피크 `11.03GB`)
+  - `decode` (`float32`): 첫 장 `5.02초` / 이후 **`0.38초/장`** (피크 `15.86GB`, OOM 없음)
+
+```bash
+ZONE="$ZONE" bin/model-pull "$TPU" OpenMOSS-Team/MOSS-Image-SFT
+source config/env.sh
+gc compute tpus tpu-vm scp \
+  bench/moss-image-torchtpu.py bench/moss-image-modes.sh bench/prompt-moss-bench.txt \
+  "$TPU:~/" --zone="$ZONE"
+ZONE="$ZONE" bin/tpu-ssh "$TPU" \
+  "(W=1024 H=1024 STEPS=50 CMP_SEEDS=3 SEEDS=3 MODES='eager fuse compile' setsid nohup bash ~/moss-image-modes.sh ~/models/OpenMOSS-Team/MOSS-Image-SFT ~/prompt-moss-bench.txt > ~/out/moss-image-modes.log 2>&1 < /dev/null &)"
+```
+
+---
+
+## 4-5. 참고: JAX 계열 대안 경로(`MaxDiffusion`, `torchax`)와의 비교
 
 `onboarding-with-gcloud-tpu`의 `bootstrap/setup.sh`는 필요할 때 선택할 수 있도록 JAX 기반 두 경로도 함께 지원합니다 *(단, 아래 대안 수치는 1024×1024 해상도 기준이며 위 `4-2` 표는 1024×1536 기준입니다)*:
 
@@ -111,7 +140,7 @@ ZONE="$ZONE" bin/tpu-down "$TPU"
 
 ---
 
-## 4-5. Antigravity에게 맡기기 (`torchtpu-image-gen` 스킬)
+## 4-6. Antigravity에게 맡기기 (`torchtpu-image-gen` 스킬)
 
 > **Antigravity에게**:
 > `"v6e-1에 TorchTPU diffusers 환경을 켜서 Qwen/Qwen-Image-2.1로 내가 준 프롬프트를 1024×1536 해상도로 돌리고 싶어. 예상 시간과 비용을 먼저 알려 줘. 승인하면 eager·fuse·compile 3모드를 각 3장씩 비교하고 가장 빠른 모드로 20장을 생성한 뒤, 결과 요약과 미리보기만 로컬 runs/로 가져오고 TPU는 즉시 삭제해 줘."`

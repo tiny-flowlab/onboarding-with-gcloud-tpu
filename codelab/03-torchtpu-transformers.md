@@ -14,9 +14,10 @@ When a TPU VM turns `ACTIVE`, `bin/tpu-up` and `bin/tpu-setup` run [`bootstrap/s
 
 ```bash
 # Important: without --extra-index-url pointing to PyTorch CPU wheels, uv pulls multi-GB CUDA wheels.
+# --index-strategy unsafe-best-match prevents legacy requests (2.28.1) on the CPU index from shadowing PyPI.
 uv venv --python 3.12 ~/venv
 source ~/venv/bin/activate
-uv pip install torch_tpu huggingface_hub transformers accelerate \
+uv pip install --index-strategy unsafe-best-match torch_tpu huggingface_hub transformers accelerate \
   --extra-index-url https://download.pytorch.org/whl/cpu
 ```
 
@@ -86,11 +87,16 @@ ZONE="$ZONE" bin/tpu-ssh "$TPU" \
 
 Reference measurements on `v6e-1` (`Qwen/Qwen3-0.6B`, `bfloat16`, 20 tokens):
 - **`method`: `"device_map"`**, **`param_device`: `"tpu:0"`** — `from_pretrained(..., device_map="tpu")` works out of the box.
-- **Model load**: ~`3.2s`
-- **Pass 1 (`run 1`)**: ~`5.0s` (includes XLA compilation for new tensor shapes)
-- **Pass 2 (`run 2`)**: ~`2.6s` (reuses the compiled graph)
+- **`torch-tpu 0.2.0` vs. `0.3.0` (`libtpu 0.0.54`, `torch 2.15.0+cpu`, `transformers 5.27.1`)**:
 
-> **Key takeaway**: Never judge TPU speed from the first run alone. Because pass 1 pays XLA compilation overhead, always measure steady-state latency from pass 2 onward.
+| Mode (`device_map="tpu"`) | Version | Load | Pass 1 (`run 1`, incl. compile) | Pass 2 (`run 2`, steady) | Steady Throughput | Change (`run 2`) |
+|---|---|---:|---:|---:|---:|---|
+| **Default (`strict eager`)** | `0.2.0` | `2.5s` | `4.43s` | `1.91s` | `10.47 tok/s` | Baseline |
+| **Default (`strict eager`)** | **`0.3.0`** | `3.4s` | **`3.30s`** (`-25.5%`) | **`1.34s`** (`-29.8%`) | **`14.93 tok/s`** | **`+42.6%`** |
+| **Fused (`DEFER_AND_FUSE=1`)** | `0.2.0` | `2.2s` | `17.93s` | `0.53s` | `37.74 tok/s` | Baseline |
+| **Fused (`DEFER_AND_FUSE=1`)** | **`0.3.0`** | `2.4s` | **`12.86s`** (`-28.3%`) | **`0.49s`** (`-7.5%`) | **`40.82 tok/s`** | **`+8.2%`** |
+
+> **Key takeaway**: Never judge TPU speed from the first run alone. Because pass 1 pays XLA compilation overhead, always measure steady-state latency from pass 2 onward. Upgrading to `torch-tpu 0.3.0` also speeds up `strict eager` by **+42.6%** and cuts `DEFER_AND_FUSE=1` compilation time by **28.3%**.
 
 ### ④ Tear Down or Reuse for Chapter 04
 
